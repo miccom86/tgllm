@@ -1,0 +1,51 @@
+# Catalogo modelli. Gli ID cambiano spesso: aggiornali con
+#   python -m tools.list_models
+# Vengono usati solo i modelli il cui provider ha la chiave nel .env.
+#
+# chain = ordine di failover: se un modello da' errore/429, si passa al successivo.
+chain:
+  - llama70
+  - nemotron-super
+  - qwen3-235b
+  - gpt-oss-120b
+  - gemma-free
+  - gemini-flash
+  - deepseek-r1
+  - llama8
+
+models:
+  llama70:
+    provider: groq
+    id: llama-3.3-70b-versatile
+    desc: Llama 3.3 70B, veloce
+  gpt-oss-120b:
+    provider: groq
+    id: openai/gpt-oss-120b
+    desc: GPT-OSS 120B
+  llama8:
+    provider: groq
+    id: llama-3.1-8b-instant
+    desc: Llama 8B, ultima riserva (molte richieste/giorno)
+
+  nemotron-super:
+    provider: nvidia
+    id: nvidia/llama-3.3-nemotron-super-49b-v1
+    desc: Nemotron Super 49B
+  qwen3-235b:
+    provider: nvidia
+    id: qwen/qwen3-235b-a22b
+    desc: Qwen3 235B
+  deepseek-r1:
+    provider: nvidia
+    id: deepseek-ai/deepseek-r1
+    desc: DeepSeek R1 (ragiona, lento)
+
+  gemma-free:
+    provider: openrouter
+    id: google/gemma-4-31b-it:free
+    desc: Gemma 31B gratis su OpenRouter
+
+  gemini-flash:
+    provider: gemini
+    id: gemini-2.5-flash
+    desc: Gemini Flash (verifica l'ID attuale)
