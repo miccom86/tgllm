@@ -5,12 +5,15 @@ import logging
 import httpx
 from telegram import Bot, Update
 from telegram.constants import ChatAction
+from telegram.error import TelegramError
 from telegram.ext import Application, CommandHandler, ContextTypes, MessageHandler, filters
 
-from .config import load
+from .config import Settings, load
+from .context import ContextTooLong
 from .friends import cmd_amici, cmd_giri, friends_reply
 from .providers import AllFailed, Router
 from .store import Store
+from .telegram_utils import chunks, serialized
 
 log = logging.getLogger("bot")
 
@@ -24,17 +27,6 @@ HELP = (
     "/giri <1-3>  giri di risposte degli amici\n"
     "/id  mostra il tuo ID Telegram"
 )
-
-
-def chunks(text: str, n: int = 4000):
-    while text:
-        if len(text) <= n:
-            yield text
-            return
-        cut = text.rfind("\n", 0, n)
-        cut = cut if cut > n // 2 else n
-        yield text[:cut]
-        text = text[cut:].lstrip("\n")
 
 
 def _d(ctx: ContextTypes.DEFAULT_TYPE):
@@ -114,67 +106,99 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     if s.friends and st.get_pref(chat, "friends") == "on":
         await friends_reply(update, ctx)
         return
-    st.add(chat, "user", update.message.text)
-    await ctx.bot.send_chat_action(chat, ChatAction.TYPING)
-    messages = [{"role": "system", "content": s.system}] + st.history(chat, s.history)
+    try:
+        await ctx.bot.send_chat_action(chat, ChatAction.TYPING)
+    except TelegramError:
+        pass  # L'indicatore di scrittura e' facoltativo.
+    messages = ([{"role": "system", "content": s.system}]
+                + st.history(chat, max(0, s.history - 1))
+                + [{"role": "user", "content": update.message.text}])
     try:
         reply, used = await router.complete(messages, st.get_model(chat))
+    except ContextTooLong as e:
+        await update.message.reply_text(str(e))
+        return
     except AllFailed as e:
-        st.drop_last(chat)
         await update.message.reply_text(
-            "Tutti i modelli sono occupati o in pausa, riprova tra poco.\n" + "\n".join(e.errors[:6])
+            "Nessun modello ha completato la richiesta, riprova tra poco.\n" + "\n".join(e.errors[:6])
         )
         return
-    except Exception:
-        log.exception("errore inatteso")
-        st.drop_last(chat)
-        await update.message.reply_text("Errore interno, riprova.")
-        return
-    st.add(chat, "assistant", reply)
+    st.add_exchange(chat, update.message.text, reply)
     if s.show_model:
         reply += f"\n\n— {used}"
     for part in chunks(reply):
         await update.message.reply_text(part)
 
 
-def main() -> None:
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
-    # httpx a INFO scrive gli URL, che contengono il token del bot
-    logging.getLogger("httpx").setLevel(logging.WARNING)
-    s = load()
-    log.info("Modelli attivi: %s", ", ".join(s.chain))
-    if not s.allowed:
-        log.warning("ALLOWED_USER_IDS vuoto: nessuno potra' usare il bot. Scrivi /id al bot.")
+async def on_error(update: object, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    # Il testo delle eccezioni HTTP puo' contenere URL con token o prompt.
+    log.error("Errore durante un aggiornamento: %s", type(ctx.error).__name__)
+    if isinstance(update, Update) and update.effective_message:
+        try:
+            await update.effective_message.reply_text("Errore interno, riprova tra poco.")
+        except TelegramError:
+            pass
 
+
+def build_application(s: Settings) -> Application:
     async def post_init(app: Application) -> None:
-        client = httpx.AsyncClient(timeout=httpx.Timeout(120, connect=10))
+        store = Store(s.db_path, s.stored_messages)
+        client = httpx.AsyncClient(timeout=httpx.Timeout(s.request_timeout, connect=10))
         fb = {}
+        app.bot_data.update(s=s, st=store, router=Router(s, client), client=client, friend_bots=fb)
         for f in s.friends:
             if not f.token:
                 continue
-            b = Bot(f.token)
+            b = None
             try:
+                b = Bot(f.token)
                 await b.initialize()  # verifica il token
                 fb[f.name] = b
             except Exception as e:  # noqa: BLE001
                 log.warning("Token di %s non valido (%s): parlera' tramite il bot principale", f.name, type(e).__name__)
+                if b is not None:
+                    try:
+                        await b.shutdown()
+                    except TelegramError:
+                        log.warning("Chiusura del bot di %s non riuscita", f.name)
         log.info("Amici con bot proprio: %s", ", ".join(fb) or "nessuno")
-        app.bot_data.update(s=s, st=Store(s.db_path), router=Router(s, client), client=client, friend_bots=fb)
 
     async def post_shutdown(app: Application) -> None:
-        await app.bot_data["client"].aclose()
+        if "client" in app.bot_data:
+            await app.bot_data["client"].aclose()
         for b in app.bot_data.get("friend_bots", {}).values():
-            await b.shutdown()
+            try:
+                await b.shutdown()
+            except TelegramError:
+                log.warning("Chiusura di un bot amico non riuscita")
+        if "st" in app.bot_data:
+            app.bot_data["st"].close()
 
-    app = Application.builder().token(s.token).post_init(post_init).post_shutdown(post_shutdown).build()
+    app = (Application.builder().token(s.token).concurrent_updates(s.concurrent_chats)
+           .post_init(post_init).post_shutdown(post_shutdown).build())
     for name, fn in [
         ("id", cmd_id), ("start", cmd_start), ("help", cmd_start), ("models", cmd_models),
         ("model", cmd_model), ("new", cmd_new), ("status", cmd_status),
         ("amici", cmd_amici), ("giri", cmd_giri),
     ]:
-        app.add_handler(CommandHandler(name, fn))
-    app.add_handler(MessageHandler((filters.ChatType.PRIVATE | filters.ChatType.GROUPS) & filters.TEXT & ~filters.COMMAND, on_text))
-    app.run_polling(drop_pending_updates=True)
+        app.add_handler(CommandHandler(name, serialized(fn)))
+    app.add_handler(MessageHandler((filters.ChatType.PRIVATE | filters.ChatType.GROUPS) & filters.TEXT & ~filters.COMMAND, serialized(on_text)))
+    app.add_error_handler(on_error)
+    return app
+
+
+def main() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    # httpx a INFO scrive gli URL, che contengono il token del bot.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    try:
+        s = load()
+    except ValueError as e:
+        raise SystemExit(f"Configurazione non valida: {e}") from None
+    log.info("Modelli attivi: %s", ", ".join(s.chain))
+    if not s.allowed:
+        log.warning("ALLOWED_USER_IDS vuoto: nessuno potra' usare il bot. Scrivi /id al bot.")
+    build_application(s).run_polling(drop_pending_updates=False, allowed_updates=["message"])
 
 
 if __name__ == "__main__":

@@ -58,22 +58,60 @@ Gli ID dei modelli gratuiti cambiano spesso. Elenca quelli disponibili e corregg
 ```bash
 docker compose run --rm tgllm python -m tools.list_models qwen
 ```
-Se un ID e' sbagliato il bot lo mette in pausa per 10 minuti e passa al successivo (vedi `/status`).
+Se il provider risponde HTTP 404 il modello viene messo in pausa per 10 minuti (vedi `/status`).
+Gli errori di richiesta (400/413/422), che possono dipendere dal contesto o dai parametri,
+fanno passare al modello successivo senza sospendere quello precedente. Una chiave non
+autorizzata (401) sospende invece tutti i modelli di quel provider per un'ora.
 
 ## Comandi
 `/models` · `/model <nome|auto>` · `/new` · `/status` · `/id`
 
 ## Sicurezza e privacy
-- Il bot risponde **solo** agli ID in `ALLOWED_USER_IDS`, solo in chat privata.
+- Le richieste AI e i comandi di gestione sono riservati agli ID in `ALLOWED_USER_IDS`,
+  in chat privata e nei gruppi. `/id` e il messaggio iniziale di accesso sono pubblici.
+- Nei gruppi cronologia e preferenze sono condivise per chat: le risposte sono visibili
+  a tutti i membri. Solo i messaggi degli utenti autorizzati entrano nella cronologia.
 - Non ha strumenti: non esegue comandi sul server. Non aggiungerne senza un'allowlist rigida.
 - I provider gratuiti possono addestrarsi sui tuoi prompt: niente dati sensibili.
 - Token e chiavi stanno in `keys.env` (gia' nel `.gitignore`): non condividerlo e non committarlo.
+- SQLite conserva per ogni chat fino a `STORED_MESSAGES` messaggi per modalita' (200 di default),
+  eliminando i piu' vecchi a ogni nuova scrittura. Le chat gia' presenti vengono ridotte
+  quando ricevono nuovi messaggi; `/new` cancella entrambe le cronologie della chat.
+  Questo limite non e' una scadenza temporale e non cancella le copie presso i provider o nei backup.
+
+## Robustezza e configurazione
+- Chat diverse possono avanzare contemporaneamente (`CONCURRENT_CHATS=8`); messaggi e
+  comandi della stessa chat vengono elaborati in ordine. Gli edit vengono ignorati.
+- `REQUEST_TIMEOUT=45` limita ogni chiamata; `REPLY_TIMEOUT=90` limita l'intera catena
+  di failover; `FRIENDS_TIMEOUT=180` limita il turno completo degli amici, inclusi gli invii.
+  Alla scadenza degli amici le risposte gia' ottenute restano nella cronologia.
+- Il contesto rispetta sia `HISTORY_MESSAGES=20` sia `HISTORY_CHARS=24000` (system incluso).
+  Vengono rimossi i messaggi piu' vecchi. Se il messaggio corrente non entra nel budget,
+  il bot chiede di accorciarlo senza inviarlo ai provider. Il limite e' in caratteri:
+  non garantisce di rispettare la finestra token di ogni modello.
+- I messaggi in modalita' singola vengono salvati insieme alla risposta, solo se la richiesta
+  riesce. In modalita' amici resta anche il messaggio dell'utente quando gli amici sono offline.
+- I 429 rispettano `Retry-After` (secondi o data HTTP, massimo 24 ore); le pause sono
+  mantenute in memoria e si azzerano al riavvio. Non vengono registrati i corpi degli errori API.
+- Al riavvio gli aggiornamenti Telegram pendenti non vengono scartati. Non c'e' una garanzia
+  di elaborazione esattamente una volta in caso di arresto improvviso durante una risposta.
+- Le impostazioni numeriche devono essere interi positivi. Riavvia il bot dopo aver cambiato
+  configurazione; per le modifiche al codice Docker richiede `docker compose up -d --build`.
 
 ## Limiti noti
 - Quote gratuite: NVIDIA ~40 richieste/min; OpenRouter `:free` 20/min e 50/giorno (1.000 dopo 10 $ di crediti);
   Groq per modello. La catena serve a distribuire il carico.
 - Niente streaming, immagini o ricerca web (vedi idee sotto).
-- Gli aggiornamenti vengono elaborati uno alla volta: va bene per uso personale.
+- Gli amici rispondono in sequenza per poter leggere gli interventi precedenti.
+- SQLite e le pause in memoria sono pensati per una singola istanza del bot.
+
+## Test automatici
+I test non usano token reali e simulano le risposte HTTP dei provider:
+```bash
+python -m pip install -r requirements.txt
+python -m unittest discover -s tests -v
+```
+La workflow GitHub Actions esegue gli stessi test con Python 3.12 e 3.14.
 
 ## Idee per i prossimi passi
 Streaming (modificare il messaggio man mano), supporto immagini con un modello vision, ricerca web,

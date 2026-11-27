@@ -7,9 +7,14 @@ from pathlib import Path
 class Store:
     """Storico chat, chat di gruppo (amici) e preferenze, per chat."""
 
-    def __init__(self, path: str):
+    def __init__(self, path: str, max_messages: int = 200):
+        if max_messages < 1:
+            raise ValueError("max_messages deve essere maggiore di zero")
+        self.max_messages = max_messages
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(path, check_same_thread=False)
+        self.db.execute("PRAGMA journal_mode=WAL")
+        self.db.execute("PRAGMA busy_timeout=5000")
         self.db.executescript(
             """
             CREATE TABLE IF NOT EXISTS messages(
@@ -28,8 +33,28 @@ class Store:
 
     # --- chat singola ---
     def add(self, chat_id: int, role: str, content: str) -> None:
-        self.db.execute("INSERT INTO messages(chat_id, role, content) VALUES (?,?,?)", (chat_id, role, content))
-        self.db.commit()
+        with self.db:
+            self.db.execute("INSERT INTO messages(chat_id, role, content) VALUES (?,?,?)", (chat_id, role, content))
+            self._prune("messages", chat_id)
+
+    def _prune(self, table: str, chat_id: int) -> None:
+        # table e' una costante interna, mai un valore ricevuto da Telegram.
+        self.db.execute(
+            f"DELETE FROM {table} WHERE chat_id=? AND id NOT IN "
+            f"(SELECT id FROM {table} WHERE chat_id=? ORDER BY id DESC LIMIT ?)",
+            (chat_id, chat_id, self.max_messages),
+        )
+
+    def close(self) -> None:
+        self.db.close()
+
+    def add_exchange(self, chat_id: int, question: str, answer: str) -> None:
+        with self.db:
+            self.db.executemany(
+                "INSERT INTO messages(chat_id, role, content) VALUES (?,?,?)",
+                [(chat_id, "user", question), (chat_id, "assistant", answer)],
+            )
+            self._prune("messages", chat_id)
 
     def history(self, chat_id: int, n: int) -> list[dict]:
         rows = self.db.execute(
@@ -62,8 +87,9 @@ class Store:
 
     # --- chat di gruppo (amici) ---
     def g_add(self, chat_id: int, speaker: str, content: str) -> None:
-        self.db.execute("INSERT INTO gmessages(chat_id, speaker, content) VALUES (?,?,?)", (chat_id, speaker, content))
-        self.db.commit()
+        with self.db:
+            self.db.execute("INSERT INTO gmessages(chat_id, speaker, content) VALUES (?,?,?)", (chat_id, speaker, content))
+            self._prune("gmessages", chat_id)
 
     def g_history(self, chat_id: int, n: int) -> list[tuple[str, str]]:
         rows = self.db.execute(

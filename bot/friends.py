@@ -1,6 +1,7 @@
 """Modalita' amici: ogni modello e' un personaggio (con il suo bot Telegram) e tutti parlano nella stessa chat."""
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 
@@ -9,7 +10,9 @@ from telegram.constants import ChatAction
 from telegram.error import TelegramError
 from telegram.ext import ContextTypes
 
+from .context import ContextTooLong
 from .providers import AllFailed
+from .telegram_utils import chunks
 
 log = logging.getLogger("friends")
 
@@ -21,17 +24,6 @@ def _d(ctx: ContextTypes.DEFAULT_TYPE):
 
 def _bots(ctx: ContextTypes.DEFAULT_TYPE) -> dict:
     return ctx.application.bot_data.get("friend_bots", {})
-
-
-def _split(text: str, n: int = 4000):
-    while text:
-        if len(text) <= n:
-            yield text
-            return
-        cut = text.rfind("\n", 0, n)
-        cut = cut if cut > n // 2 else n
-        yield text[:cut]
-        text = text[cut:].lstrip("\n")
 
 
 def pick(text: str, friends: list) -> list:
@@ -53,9 +45,21 @@ def system_prompt(f, friends: list, base: str) -> str:
     )
 
 
-def transcript(f, history: list[tuple[str, str]]) -> str:
-    lines = "\n".join(f"{sp}: {txt}" for sp, txt in history)
-    return f"Conversazione finora:\n{lines}\n\nOra tocca a {f.name}. Scrivi solo il messaggio di {f.name}."
+def transcript(f, history: list[tuple[str, str]], max_chars: int = 24000) -> str:
+    prefix = "Conversazione finora:\n"
+    suffix = f"\n\nOra tocca a {f.name}. Scrivi solo il messaggio di {f.name}."
+    budget = max_chars - len(prefix) - len(suffix)
+    lines = []
+    for sp, txt in reversed(history):
+        line = f"{sp}: {txt}"
+        size = len(line) + (1 if lines else 0)
+        if size > budget:
+            break
+        lines.append(line)
+        budget -= size
+    if not lines:
+        raise ContextTooLong("Messaggio troppo lungo: accorcialo e riprova.")
+    return prefix + "\n".join(reversed(lines)) + suffix
 
 
 def clean(f, text: str) -> str:
@@ -75,39 +79,61 @@ async def _say(ctx: ContextTypes.DEFAULT_TYPE, update: Update, f, text: str) -> 
     b = _bots(ctx).get(f.name)
     if b:
         try:
-            for part in _split(text):
+            for part in chunks(text):
                 await b.send_message(update.effective_chat.id, part)
             return
         except TelegramError as e:
-            log.warning("%s: invio col suo bot fallito (%s). E' stato aggiunto al gruppo?", f.name, e)
-    for part in _split(f"{f.emoji} {f.name}: {text}"):
+            log.warning("%s: invio col suo bot fallito (%s)", f.name, type(e).__name__)
+    for part in chunks(f"{f.emoji} {f.name}: {text}"):
         await update.message.reply_text(part)
 
 
 async def friends_reply(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+    try:
+        async with asyncio.timeout(_d(ctx)[0].friends_timeout):
+            await _friends_reply(update, ctx)
+    except TimeoutError:
+        await update.message.reply_text("Tempo massimo degli amici raggiunto; puoi continuare con un nuovo messaggio.")
+
+
+async def _friends_reply(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     s, st, router = _d(ctx)
     chat = update.effective_chat.id
     text = update.message.text
-    st.g_add(chat, "Utente", text)
     cast = pick(text, s.friends)
+    speaker = update.effective_user.full_name
+    # Valida il messaggio prima di salvarlo per tutti gli amici chiamati.
+    try:
+        for f in cast:
+            transcript(f, [(speaker, text)], s.history_chars - len(system_prompt(f, s.friends, s.system)))
+    except ContextTooLong as e:
+        await update.message.reply_text(str(e))
+        return
+    st.g_add(chat, speaker, text)
     rounds = int(st.get_pref(chat, "rounds") or s.friends_rounds)
     spoke = 0
 
     for rnd in range(rounds):
         for f in cast:
             await _typing(ctx, chat, f)
-            messages = [
-                {"role": "system", "content": system_prompt(f, s.friends, s.system)},
-                {"role": "user", "content": transcript(f, st.g_history(chat, s.history))},
-            ]
+            system = system_prompt(f, s.friends, s.system)
             try:
+                messages = [
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": transcript(f, st.g_history(chat, s.history), s.history_chars - len(system))},
+                ]
                 # strict: se il modello dell'amico e' offline, l'amico salta il turno
                 reply, _ = await router.complete(messages, f.model, strict=True)
             except AllFailed as e:
                 if rnd == 0:
                     await update.message.reply_text(f"{f.emoji} {f.name} non risponde ({e.errors[0]})")
                 continue
+            except ContextTooLong:
+                await update.message.reply_text(f"{f.emoji} {f.name}: contesto troppo lungo, usa /new.")
+                continue
             reply = clean(f, reply)
+            if not reply:
+                continue
             st.g_add(chat, f.name, reply)
             spoke += 1
             await _say(ctx, update, f, reply)

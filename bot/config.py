@@ -47,12 +47,49 @@ class Settings:
     chain: list[str]
     friends: list[Friend] = field(default_factory=list)
     friends_rounds: int = 1
+    history_chars: int = 24000
+    stored_messages: int = 200
+    request_timeout: int = 45
+    reply_timeout: int = 90
+    friends_timeout: int = 180
+    concurrent_chats: int = 8
+
+
+def _positive_int(name: str, default: int) -> int:
+    try:
+        value = int(os.getenv(name, str(default)))
+        if value < 1:
+            raise ValueError
+        return value
+    except ValueError:
+        raise ValueError(f"{name} deve essere un intero maggiore di zero") from None
+
+
+def _read_yaml(path: Path) -> dict:
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError) as e:
+        raise ValueError(f"Impossibile leggere {path}: {type(e).__name__}") from None
+    if not isinstance(data, dict):
+        raise ValueError(f"{path} deve contenere una mappa YAML")
+    return data
 
 
 def load() -> Settings:
     for f in ("keys.env", "settings.env", ".env"):  # .env facoltativo (compatibilita')
         load_dotenv(f)
-    cfg = yaml.safe_load(Path(os.getenv("MODELS_FILE", "models.yaml")).read_text(encoding="utf-8"))
+    cfg = _read_yaml(Path(os.getenv("MODELS_FILE", "models.yaml")))
+    if not isinstance(cfg.get("models"), dict) or not cfg["models"]:
+        raise ValueError("models.yaml: la sezione models deve essere una mappa non vuota")
+    for alias, model in cfg["models"].items():
+        if (not isinstance(alias, str) or not alias or not isinstance(model, dict)
+                or not isinstance(model.get("provider"), str) or model["provider"] not in PROVIDERS
+                or not isinstance(model.get("id"), str) or not model["id"].strip()):
+            raise ValueError("models.yaml: ogni modello richiede alias, provider noto e id non vuoto")
+    configured_chain = cfg.get("chain", list(cfg["models"]))
+    if (not isinstance(configured_chain, list)
+            or any(not isinstance(a, str) or a not in cfg["models"] for a in configured_chain)):
+        raise ValueError("models.yaml: chain deve essere una lista di alias esistenti")
 
     keys = {p: os.getenv(env, "").strip() for p, (_, env) in PROVIDERS.items()}
     keys = {p: k for p, k in keys.items() if k}
@@ -63,28 +100,45 @@ def load() -> Settings:
         if m["provider"] in keys
     }
     if not models:
-        raise SystemExit("Nessuna chiave API valida nel .env: imposta almeno un provider.")
-    chain = [a for a in cfg.get("chain", list(models)) if a in models] or list(models)
+        raise SystemExit("Nessuna chiave API in keys.env: imposta almeno un provider.")
+    chain = list(dict.fromkeys(a for a in configured_chain if a in models)) or list(models)
 
     friends: list[Friend] = []
     fp = Path(os.getenv("FRIENDS_FILE", "friends.yaml"))
     if fp.exists():
-        for f in (yaml.safe_load(fp.read_text(encoding="utf-8")) or {}).get("friends", []):
+        roster = _read_yaml(fp).get("friends", [])
+        if not isinstance(roster, list):
+            raise ValueError("friends.yaml: friends deve essere una lista")
+        names = set()
+        for f in roster:
+            if (not isinstance(f, dict) or not isinstance(f.get("name"), str)
+                    or not f["name"].strip() or not isinstance(f.get("model"), str)
+                    or f["model"] not in cfg["models"]
+                    or not all(isinstance(f.get(k, ""), str) for k in ("emoji", "persona", "token_env"))):
+                raise ValueError("friends.yaml: ogni amico richiede nome, modello esistente e campi testuali")
+            if f["name"].casefold() in names:
+                raise ValueError("friends.yaml: i nomi degli amici devono essere univoci")
+            names.add(f["name"].casefold())
             if f["model"] in models:  # solo se il provider ha la chiave
                 tok = os.getenv(f.get("token_env", ""), "").strip() if f.get("token_env") else ""
                 friends.append(Friend(f["name"], f.get("emoji", "💬"), f["model"], f.get("persona", ""), tok))
 
     token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
     if not token:
-        raise SystemExit("TELEGRAM_BOT_TOKEN mancante nel .env")
+        raise SystemExit("TELEGRAM_BOT_TOKEN mancante in keys.env")
 
-    allowed = {int(x) for x in os.getenv("ALLOWED_USER_IDS", "").replace(" ", "").split(",") if x}
+    try:
+        allowed = {int(x) for x in os.getenv("ALLOWED_USER_IDS", "").replace(" ", "").split(",") if x}
+        if any(x <= 0 for x in allowed):
+            raise ValueError
+    except ValueError:
+        raise ValueError("ALLOWED_USER_IDS deve contenere ID positivi separati da virgole") from None
 
     return Settings(
         token=token,
         allowed=allowed,
-        history=int(os.getenv("HISTORY_MESSAGES", "20")),
-        max_tokens=int(os.getenv("MAX_TOKENS", "2048")),
+        history=_positive_int("HISTORY_MESSAGES", 20),
+        max_tokens=_positive_int("MAX_TOKENS", 2048),
         system=os.getenv("SYSTEM_PROMPT", "Sei un assistente utile e conciso."),
         show_model=os.getenv("SHOW_MODEL", "true").lower() == "true",
         db_path=os.getenv("DB_PATH", "data/chat.db"),
@@ -92,5 +146,11 @@ def load() -> Settings:
         models=models,
         chain=chain,
         friends=friends,
-        friends_rounds=max(1, min(3, int(os.getenv("FRIENDS_ROUNDS", "1")))),
+        friends_rounds=min(3, _positive_int("FRIENDS_ROUNDS", 1)),
+        history_chars=_positive_int("HISTORY_CHARS", 24000),
+        stored_messages=max(_positive_int("STORED_MESSAGES", 200), _positive_int("HISTORY_MESSAGES", 20) + 2),
+        request_timeout=_positive_int("REQUEST_TIMEOUT", 45),
+        reply_timeout=_positive_int("REPLY_TIMEOUT", 90),
+        friends_timeout=_positive_int("FRIENDS_TIMEOUT", 180),
+        concurrent_chats=_positive_int("CONCURRENT_CHATS", 8),
     )
