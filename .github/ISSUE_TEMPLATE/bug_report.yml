@@ -1,0 +1,33 @@
+name: Bug report
+description: Report a reproducible problem with tgllm.
+body:
+  - type: markdown
+    attributes:
+      value: Do not include API keys, Telegram tokens, private messages, user IDs, or database files. See SECURITY.md for sensitive reports.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happened?
+      description: Explain the expected behavior and the actual result.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Include commands, mode, provider, and model ID where relevant. Use placeholders for private data.
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Commit or branch, operating system, Python version or Docker Compose version, and relevant HTTP status codes.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Redacted logs
+      description: Optional logs with all credentials and personal information removed.
+      render: text

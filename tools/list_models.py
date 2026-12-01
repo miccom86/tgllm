@@ -23,7 +23,7 @@ for name, (base, env) in PROVIDERS.items():
         r.raise_for_status()
         ids = sorted(m["id"] for m in r.json().get("data", []))
     except Exception as e:  # noqa: BLE001
-        print(f"errore: {e}")
+        print(f"error: {e}")
         continue
     if name == "openrouter":
         ids = [i for i in ids if i.endswith(":free")]

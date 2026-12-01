@@ -38,7 +38,7 @@ def main() -> None:
         d.ellipse([pad, pad, SIZE - pad, SIZE - pad], outline="white", width=14)
         d.text((SIZE / 2, SIZE / 2), f["name"][0].upper(), font=font(280), fill="white", anchor="mm")
         img.save(out / f"{f['name']}.png")
-        print("creato", out / f"{f['name']}.png")
+        print("created", out / f"{f['name']}.png")
 
 
 if __name__ == "__main__":

@@ -11,7 +11,7 @@ def bounded_messages(messages: list[dict], max_chars: int) -> list[dict]:
     history = [m for m in messages if m["role"] != "system"]
     budget = max_chars - sum(len(m["content"]) for m in system)
     if not history or len(history[-1]["content"]) > budget:
-        raise ContextTooLong("Messaggio troppo lungo: accorcialo e riprova.")
+        raise ContextTooLong("Message is too long. Shorten it and try again.")
     chosen = []
     for message in reversed(history):
         size = len(message["content"])
@@ -23,5 +23,5 @@ def bounded_messages(messages: list[dict], max_chars: int) -> list[dict]:
     while chosen and chosen[0]["role"] != "user":
         chosen.pop(0)
     if not chosen:
-        raise ContextTooLong("Messaggio troppo lungo: accorcialo e riprova.")
+        raise ContextTooLong("Message is too long. Shorten it and try again.")
     return system + chosen

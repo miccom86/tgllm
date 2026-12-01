@@ -37,7 +37,7 @@ def reply(text='OK'):
 
 
 def context(s, st, router):
-    message = SimpleNamespace(text='ciao', reply_text=AsyncMock())
+    message = SimpleNamespace(text='hello', reply_text=AsyncMock())
     update = SimpleNamespace(message=message, effective_chat=SimpleNamespace(id=1),
                              effective_user=SimpleNamespace(id=1, full_name='Mario', is_bot=False))
     ctx = SimpleNamespace(application=SimpleNamespace(bot_data={'s': s, 'st': st, 'router': router}),
@@ -49,7 +49,7 @@ class RouterTests(unittest.IsolatedAsyncioTestCase):
     async def run_router(self, handler, s=None, **kwargs):
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
             router = Router(s or settings(), client)
-            result = await router.complete([{'role': 'user', 'content': 'ciao'}], **kwargs)
+            result = await router.complete([{'role': 'user', 'content': 'hello'}], **kwargs)
             return result, router
 
     async def test_bad_request_does_not_disable_healthy_models(self):
@@ -101,9 +101,9 @@ class RouterTests(unittest.IsolatedAsyncioTestCase):
                 raise httpx.ReadTimeout('timeout', request=request)
             if len(calls) == 2:
                 return httpx.Response(200, json={'choices': []})
-            return reply('<think>nascosto</think>Risposta')
+            return reply('<think>hidden</think>Answer')
         result, router = await self.run_router(handler)
-        self.assertEqual(result, ('Risposta', 'c'))
+        self.assertEqual(result, ('Answer', 'c'))
         self.assertGreater(router.remaining('a'), 0)
         self.assertGreater(router.remaining('b'), 0)
 
@@ -118,7 +118,7 @@ class RouterTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_unknown_strict_model_has_a_useful_error(self):
         with self.assertRaises(AllFailed) as exc:
-            await self.run_router(lambda r: self.fail('Nessuna richiesta attesa'), preferred='missing', strict=True)
+            await self.run_router(lambda r: self.fail('No request expected'), preferred='missing', strict=True)
         self.assertTrue(exc.exception.errors)
 
     async def test_total_deadline_and_external_cancellation(self):
@@ -153,7 +153,7 @@ class RouterTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_context_limit_applies_before_http(self):
         with self.assertRaises(ContextTooLong):
-            await self.run_router(lambda r: self.fail('Nessuna richiesta attesa'), settings(history_chars=2))
+            await self.run_router(lambda r: self.fail('No request expected'), settings(history_chars=2))
 
     async def test_model_options_are_sent_without_changing_request_limits(self):
         model = Model('a', 'nvidia', 'nvidia/test', extra_body={'chat_template_kwargs': {'enable_thinking': False}})
@@ -211,7 +211,7 @@ class HistoryTests(unittest.TestCase):
     def test_retention_is_per_chat_and_per_mode(self):
         st = Store(':memory:', max_messages=4)
         self.addCleanup(st.close)
-        st.add(2, 'user', 'altra chat')
+        st.add(2, 'user', 'another chat')
         st.set_pref(1, 'friends', 'on')
         st.set_model(1, 'a')
         for i in range(10):
@@ -246,7 +246,7 @@ class HistoryTests(unittest.TestCase):
         s = settings(friends=[friend])
         initial = conversation_messages(friend, s, [], 'new')
         s.history_chars = sum(len(m['content']) for m in initial)
-        result = conversation_messages(friend, s, [('Utente (Mario)', 'x' * 500), ('Luca', 'old answer')], 'new')
+        result = conversation_messages(friend, s, [('User (Mario)', 'x' * 500), ('Luca', 'old answer')], 'new')
         self.assertEqual(result, initial)
         with self.assertRaises(ContextTooLong):
             conversation_messages(friend, settings(friends=[friend], history_chars=5), [], 'new')
@@ -279,7 +279,7 @@ class HandlerTests(unittest.IsolatedAsyncioTestCase):
         update, ctx = context(settings(), self.store, SimpleNamespace(complete=AsyncMock(return_value=('answer', 'a'))))
         ctx.bot.send_chat_action.side_effect = TelegramError('typing unavailable')
         await on_text(update, ctx)
-        self.assertEqual([m['content'] for m in self.store.history(1, 20)], ['ciao', 'answer'])
+        self.assertEqual([m['content'] for m in self.store.history(1, 20)], ['hello', 'answer'])
         update.message.reply_text.assert_awaited_once_with('answer')
 
     async def test_unauthorized_user_cannot_call_provider(self):
@@ -291,42 +291,42 @@ class HandlerTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_failed_friend_does_not_stop_next_friend(self):
         s = settings(friends=[Friend('Luca', '', 'a', ''), Friend('Giulia', '', 'b', '')])
-        router = SimpleNamespace(complete=AsyncMock(side_effect=[AllFailed([]), ('Giulia: ciao', 'b')]))
+        router = SimpleNamespace(complete=AsyncMock(side_effect=[AllFailed([]), ('Giulia: hello', 'b')]))
         update, ctx = context(s, self.store, router)
         await friends_reply(update, ctx)
-        self.assertEqual(self.store.g_history(1, 20), [('Utente (Mario)', 'ciao'), ('Giulia', 'ciao')])
+        self.assertEqual(self.store.g_history(1, 20), [('User (Mario)', 'hello'), ('Giulia', 'hello')])
 
     async def test_friend_messages_distinguish_ai_history_and_keep_user_request_last(self):
         s = settings(friends=[Friend('Luca', '', 'a', ''), Friend('Giulia', '', 'b', '')])
-        self.store.g_add(1, 'Utente (Mario)', 'Ciao')
-        self.store.g_add(1, 'Luca', 'Facciamo una gara di meme!')
+        self.store.g_add(1, 'User (Mario)', 'Hello')
+        self.store.g_add(1, 'Luca', 'Let us start a meme contest!')
         self.store.set_pref(1, 'rounds', '2')
-        router = SimpleNamespace(complete=AsyncMock(return_value=('Posso aiutarti.', 'a')))
+        router = SimpleNamespace(complete=AsyncMock(return_value=('I can help.', 'a')))
         update, ctx = context(s, self.store, router)
-        update.message.text = 'Chi siete e quali modelli usate?'
+        update.message.text = 'Who are you and which models do you use?'
         await friends_reply(update, ctx)
         self.assertEqual(router.complete.await_count, 4)
         for call in router.complete.await_args_list:
             messages = call.args[0]
             self.assertEqual(messages[-1], {'role': 'user', 'content': update.message.text})
-            meme_message = next(m for m in messages if 'gara di meme' in m['content'])
+            meme_message = next(m for m in messages if 'meme contest' in m['content'])
             self.assertEqual(meme_message['role'], 'assistant')
             alias = call.args[1]
-            self.assertIn(f"Il tuo modello effettivo e' {s.models[alias].id}", messages[0]['content'])
+            self.assertIn(f"Your actual model is {s.models[alias].id}", messages[0]['content'])
             self.assertIn(s.models[alias].provider, messages[0]['content'])
         second_messages = router.complete.await_args_list[1].args[0]
-        self.assertIn({'role': 'assistant', 'content': 'Luca: Posso aiutarti.'}, second_messages)
+        self.assertIn({'role': 'assistant', 'content': 'Luca: I can help.'}, second_messages)
 
     async def test_user_with_friend_name_stays_a_user(self):
         friend = Friend('Luca', '', 'a', '')
         s = settings(friends=[friend])
-        router = SimpleNamespace(complete=AsyncMock(return_value=('Ciao.', 'a')))
+        router = SimpleNamespace(complete=AsyncMock(return_value=('Hello.', 'a')))
         update, ctx = context(s, self.store, router)
         update.effective_user.full_name = 'Luca'
         await friends_reply(update, ctx)
-        self.assertEqual(self.store.g_history(1, 20)[0], ('Utente (Luca)', 'ciao'))
-        messages = conversation_messages(friend, s, self.store.g_history(1, 20), 'Aiutami')
-        human = next(m for m in messages if m['content'] == 'Utente (Luca): ciao')
+        self.assertEqual(self.store.g_history(1, 20)[0], ('User (Luca)', 'hello'))
+        messages = conversation_messages(friend, s, self.store.g_history(1, 20), 'Help me')
+        human = next(m for m in messages if m['content'] == 'User (Luca): hello')
         self.assertEqual(human['role'], 'user')
 
     async def test_group_deadline_cancels_slow_friend(self):
@@ -335,7 +335,7 @@ class HandlerTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.Event().wait()
         update, ctx = context(s, self.store, SimpleNamespace(complete=slow))
         await asyncio.wait_for(friends_reply(update, ctx), 1)
-        self.assertIn('Tempo massimo', update.message.reply_text.call_args.args[0])
+        self.assertIn('timed out', update.message.reply_text.call_args.args[0])
 
     async def test_group_deadline_also_bounds_typing(self):
         s = settings(friends=[Friend('Luca', '', 'a', '')], friends_timeout=0.02)
@@ -345,7 +345,7 @@ class HandlerTests(unittest.IsolatedAsyncioTestCase):
         ctx.bot.send_chat_action.side_effect = slow
         await asyncio.wait_for(friends_reply(update, ctx), 1)
         ctx.application.bot_data['router'].complete.assert_not_awaited()
-        self.assertIn('Tempo massimo', update.message.reply_text.call_args.args[0])
+        self.assertIn('timed out', update.message.reply_text.call_args.args[0])
 
     async def test_invalid_friend_token_does_not_prevent_startup(self):
         s = settings(friends=[Friend('Luca', '', 'a', '', 'malformed')])
@@ -369,7 +369,7 @@ class HandlerTests(unittest.IsolatedAsyncioTestCase):
             update, ctx = context(s, self.store, Router(s, client))
             await on_text(update, ctx)
         self.assertFalse(self.store.history(1, 20))
-        self.assertIn('troppo lungo', update.message.reply_text.call_args.args[0])
+        self.assertIn('too long', update.message.reply_text.call_args.args[0])
 
     async def test_cancelled_request_leaves_no_partial_history(self):
         router = SimpleNamespace(complete=AsyncMock(side_effect=asyncio.CancelledError))
@@ -447,8 +447,8 @@ class ConfigTests(unittest.TestCase):
         self.friends_path.write_text('friends: [{name: Luca, model: a, role: 123}]')
         with self.assertRaisesRegex(ValueError, 'friends.yaml'):
             load()
-        self.friends_path.write_text('friends: [{name: Luca, model: a, role: Operativo}]')
-        self.assertEqual(load().friends[0].role, 'Operativo')
+        self.friends_path.write_text('friends: [{name: Luca, model: a, role: Practical guide}]')
+        self.assertEqual(load().friends[0].role, 'Practical guide')
 
     def test_invalid_catalogs_fail_with_clear_errors(self):
         for text in ('[]', 'models: []', 'models:\n  a: {provider: typo, id: test}',

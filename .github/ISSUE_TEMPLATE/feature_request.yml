@@ -1,0 +1,17 @@
+name: Feature request
+description: Suggest a focused improvement to tgllm.
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would this solve?
+      description: Describe your use case and any current workaround.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed improvement
+      description: Explain the behavior you would like and any alternatives you considered.
+    validations:
+      required: true

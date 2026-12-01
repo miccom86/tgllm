@@ -10,7 +10,7 @@ from telegram.ext import Application, CommandHandler, ContextTypes, MessageHandl
 
 from .config import Settings, load
 from .context import ContextTooLong
-from .friends import cmd_amici, cmd_giri, friends_reply
+from .friends import cmd_friends, cmd_rounds, friends_reply
 from .providers import AllFailed, Router
 from .store import Store
 from .telegram_utils import chunks, serialized
@@ -18,14 +18,14 @@ from .telegram_utils import chunks, serialized
 log = logging.getLogger("bot")
 
 HELP = (
-    "Scrivimi qualcosa e ti rispondo.\n\n"
-    "/models  elenco modelli\n"
-    "/model <nome|auto>  scegli il modello\n"
-    "/new  azzera la conversazione\n"
-    "/status  stato dei modelli\n"
-    "/amici [on|off|smart|tutti]  squadra di assistenti\n"
-    "/giri <1-3>  massimo interventi per amico\n"
-    "/id  mostra il tuo ID Telegram"
+    "Send me a message and I will reply.\n\n"
+    "/models  list models\n"
+    "/model <name|auto>  select a model\n"
+    "/new  clear the conversation\n"
+    "/status  model availability\n"
+    "/friends [on|off|smart|all]  assistant team\n"
+    "/rounds <1-3>  maximum contributions per friend\n"
+    "/id  show your Telegram user ID"
 )
 
 
@@ -40,12 +40,12 @@ def allowed(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> bool:
 
 
 async def cmd_id(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text(f"Il tuo ID Telegram: {update.effective_user.id}")
+    await update.message.reply_text(f"Your Telegram user ID: {update.effective_user.id}")
 
 
 async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     if not allowed(update, ctx):
-        await update.message.reply_text("Non autorizzato. Usa /id e aggiungi il tuo ID ad ALLOWED_USER_IDS.")
+        await update.message.reply_text("Access denied. Use /id and add your ID to ALLOWED_USER_IDS.")
         return
     await update.message.reply_text(HELP)
 
@@ -55,10 +55,10 @@ async def cmd_models(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         return
     s, st, _ = _d(ctx)
     cur = st.get_model(update.effective_chat.id) or "auto"
-    lines = [f"{'▶' if cur == 'auto' else ' '} auto (failover automatico)"]
+    lines = [f"{'▶' if cur == 'auto' else ' '} auto (automatic failover)"]
     for a, m in s.models.items():
         lines.append(f"{'▶' if a == cur else ' '} {a} [{m.provider}] {m.desc}")
-    await update.message.reply_text("\n".join(lines) + "\n\n/model <nome> oppure /model auto")
+    await update.message.reply_text("\n".join(lines) + "\n\n/model <name> or /model auto")
 
 
 async def cmd_model(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
@@ -67,7 +67,7 @@ async def cmd_model(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     s, st, _ = _d(ctx)
     chat = update.effective_chat.id
     if not ctx.args:
-        await update.message.reply_text(f"Modello attuale: {st.get_model(chat) or 'auto'}")
+        await update.message.reply_text(f"Current model: {st.get_model(chat) or 'auto'}")
         return
     name = ctx.args[0]
     if name == "auto":
@@ -75,16 +75,16 @@ async def cmd_model(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     elif name in s.models:
         st.set_model(chat, name)
     else:
-        await update.message.reply_text("Modello sconosciuto. Vedi /models")
+        await update.message.reply_text("Unknown model. See /models")
         return
-    await update.message.reply_text(f"Ok, modello: {name}")
+    await update.message.reply_text(f"Model selected: {name}")
 
 
 async def cmd_new(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     if not allowed(update, ctx):
         return
     _d(ctx)[1].clear(update.effective_chat.id)
-    await update.message.reply_text("Conversazione azzerata.")
+    await update.message.reply_text("Conversation cleared.")
 
 
 async def cmd_status(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
@@ -94,7 +94,7 @@ async def cmd_status(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     lines = []
     for a in s.chain:
         r = router.remaining(a)
-        lines.append(f"{a}: {'ok' if not r else f'in pausa {r}s'}")
+        lines.append(f"{a}: {'ok' if not r else f'paused for {r}s'}")
     await update.message.reply_text("\n".join(lines))
 
 
@@ -120,7 +120,7 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         return
     except AllFailed as e:
         await update.message.reply_text(
-            "Nessun modello ha completato la richiesta, riprova tra poco.\n" + "\n".join(e.errors[:6])
+            "No model completed the request. Please try again shortly.\n" + "\n".join(e.errors[:6])
         )
         return
     st.add_exchange(chat, update.message.text, reply)
@@ -132,10 +132,10 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 
 async def on_error(update: object, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     # HTTP exception messages may contain URLs with tokens or prompt text.
-    log.error("Errore durante un aggiornamento: %s", type(ctx.error).__name__)
+    log.error("Error while processing an update: %s", type(ctx.error).__name__)
     if isinstance(update, Update) and update.effective_message:
         try:
-            await update.effective_message.reply_text("Errore interno, riprova tra poco.")
+            await update.effective_message.reply_text("Internal error. Please try again shortly.")
         except TelegramError:
             pass
 
@@ -155,13 +155,13 @@ def build_application(s: Settings) -> Application:
                 await b.initialize()  # Verify the token.
                 fb[f.name] = b
             except Exception as e:  # noqa: BLE001
-                log.warning("Token di %s non valido (%s): parlera' tramite il bot principale", f.name, type(e).__name__)
+                log.warning("Invalid token for %s (%s): replies will use the main bot", f.name, type(e).__name__)
                 if b is not None:
                     try:
                         await b.shutdown()
                     except TelegramError:
-                        log.warning("Chiusura del bot di %s non riuscita", f.name)
-        log.info("Amici con bot proprio: %s", ", ".join(fb) or "nessuno")
+                        log.warning("Failed to shut down the bot for %s", f.name)
+        log.info("Friends using their own bots: %s", ", ".join(fb) or "none")
 
     async def post_shutdown(app: Application) -> None:
         if "client" in app.bot_data:
@@ -170,7 +170,7 @@ def build_application(s: Settings) -> Application:
             try:
                 await b.shutdown()
             except TelegramError:
-                log.warning("Chiusura di un bot amico non riuscita")
+                log.warning("Failed to shut down a friend bot")
         if "st" in app.bot_data:
             app.bot_data["st"].close()
 
@@ -179,7 +179,8 @@ def build_application(s: Settings) -> Application:
     for name, fn in [
         ("id", cmd_id), ("start", cmd_start), ("help", cmd_start), ("models", cmd_models),
         ("model", cmd_model), ("new", cmd_new), ("status", cmd_status),
-        ("amici", cmd_amici), ("giri", cmd_giri),
+        ("friends", cmd_friends), ("rounds", cmd_rounds),
+        ("amici", cmd_friends), ("giri", cmd_rounds),  # Legacy command aliases.
     ]:
         app.add_handler(CommandHandler(name, serialized(fn)))
     app.add_handler(MessageHandler((filters.ChatType.PRIVATE | filters.ChatType.GROUPS) & filters.TEXT & ~filters.COMMAND, serialized(on_text)))
@@ -194,10 +195,10 @@ def main() -> None:
     try:
         s = load()
     except ValueError as e:
-        raise SystemExit(f"Configurazione non valida: {e}") from None
-    log.info("Modelli attivi: %s", ", ".join(s.chain))
+        raise SystemExit(f"Invalid configuration: {e}") from None
+    log.info("Enabled models: %s", ", ".join(s.chain))
     if not s.allowed:
-        log.warning("ALLOWED_USER_IDS vuoto: nessuno potra' usare il bot. Scrivi /id al bot.")
+        log.warning("ALLOWED_USER_IDS is empty: AI access is disabled. Send /id to the bot.")
     build_application(s).run_polling(drop_pending_updates=False, allowed_updates=["message"])
 
 

@@ -19,7 +19,7 @@ THINK = re.compile(r"<think>.*?(?:</think>|$)", re.S)
 
 class AllFailed(Exception):
     def __init__(self, errors: list[str]):
-        self.errors = errors or ["Nessun modello disponibile"]
+        self.errors = errors or ["No models available"]
         super().__init__("; ".join(self.errors))
 
 
@@ -88,7 +88,7 @@ class Router:
             async with asyncio.timeout(self.s.reply_timeout):
                 return await self._complete(messages, preferred, strict, budget, max_tokens)
         except TimeoutError:
-            raise AllFailed(["Tempo massimo di risposta raggiunto, riprova tra poco"]) from None
+            raise AllFailed(["Response timed out. Please try again shortly"]) from None
 
     async def _complete(
         self, messages: list[dict], preferred: str | None, strict: bool,
@@ -105,7 +105,7 @@ class Router:
         for alias in dict.fromkeys(order):
             remaining = self.remaining(alias)
             if remaining:
-                errors.append(f"{alias}: in pausa {remaining}s")
+                errors.append(f"{alias}: paused for {remaining}s")
                 continue
             m = self.s.models[alias]
             base = PROVIDERS[m.provider][0]
@@ -122,7 +122,7 @@ class Router:
                     )
             except (httpx.HTTPError, TimeoutError) as e:
                 self._pause(alias, 30)
-                errors.append(f"{alias}: rete ({type(e).__name__})")
+                errors.append(f"{alias}: network error ({type(e).__name__})")
                 continue
 
             if r.status_code == 200:
@@ -136,10 +136,10 @@ class Router:
                 if text:
                     return text, alias
                 if finish == "length":
-                    errors.append(f"{alias}: limite token raggiunto prima della risposta")
+                    errors.append(f"{alias}: token limit reached before a visible answer")
                     continue
                 self._pause(alias, 120)
-                errors.append(f"{alias}: risposta vuota o non valida")
+                errors.append(f"{alias}: empty or invalid response")
                 continue
 
             code = r.status_code

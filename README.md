@@ -1,174 +1,262 @@
-# tgllm: chat Telegram con molti modelli gratuiti
+# tgllm — Your AI team in Telegram
 
-Un bot Telegram che inoltra i messaggi a modelli in cloud (NVIDIA NIM, Groq, OpenRouter, Gemini)
-con **failover automatico**: se un modello da' 429 o errore, passa al successivo.
+[![Tests](https://github.com/miccom86/tgllm/actions/workflows/tests.yml/badge.svg?branch=develop)](https://github.com/miccom86/tgllm/actions/workflows/tests.yml?query=branch%3Adevelop)
+[![Python](https://img.shields.io/badge/Python-3.12%2B-blue.svg)](https://www.python.org/)
+[![Docker Compose](https://img.shields.io/badge/Docker-Compose-2496ED.svg)](https://docs.docker.com/compose/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-## Installazione (Linux + Docker)
+**A self-hosted Telegram AI bot with multiple providers, automatic failover, and an assistant team that chooses who should reply.**
 
-1. **Bot Telegram:** scrivi a @BotFather, `/newbot`, copia il token.
-2. **Chiavi gratuite** (anche solo una per iniziare):
-   - NVIDIA: https://build.nvidia.com
-   - Groq: https://console.groq.com/keys
-   - OpenRouter: https://openrouter.ai/keys
-   - Gemini: https://aistudio.google.com/apikey
-3. **Compila `keys.env`:** e' l'unico file con segreti (token Telegram + tutte le chiavi API).
-   Le opzioni (contesto, lunghezza risposte, ecc.) stanno in `settings.env`.
-   ```bash
-   nano keys.env
-   ```
-4. **Scopri il tuo ID Telegram:** avvia il bot (passo 5), scrivigli `/id`, copia il numero in
-   `ALLOWED_USER_IDS` dentro `keys.env`, poi `docker compose up -d --force-recreate`.
-5. Avvia:
-   ```bash
-   mkdir -p data && sudo chown 1000:1000 data
-   docker compose up -d --build
-   docker compose logs -f
-   ```
+Ask a practical question, compare ideas, or request a critical review from the same chat. Use one model directly, let SMART mode pick a useful assistant, or mention a teammate by name. Bring your own API keys from **Groq, NVIDIA NIM, OpenRouter, or Google Gemini**; you can start with just one provider. No local GPU is needed: inference runs on the configured providers.
 
-Senza Docker: `python -m venv .venv && . .venv/bin/activate && pip install -r requirements.txt && python -m bot.main`
+[Get started](#get-started) · [Meet the team](#meet-the-team) · [Commands](#commands) · [Configuration](#configuration) · [Contribute](CONTRIBUTING.md)
 
-## Modalita' amici (chat di gruppo)
-Con `/amici on` attivi la squadra personale, con nomi, ruoli e caratteri in `friends.yaml`.
-La modalita' predefinita e' **SMART**: una chiamata di coordinamento sceglie chi puo' aiutare,
-poi quell'assistente risponde. Le domande semplici ricevono un solo intervento. Per richieste
-esplicite di confronto, pareri o revisione il coordinatore puo' autorizzare altri contributi
-e rivaluta se manca qualcosa dopo ogni risposta, entro i limiti impostati.
-- `/amici smart` seleziona gli interventi utili, fino a `FRIENDS_MAX_REPLIES` risposte (2 di default).
-- `/amici tutti` fa intervenire tutti a turno, entro il budget di richieste.
-- `@nome` (es. `@Giulia che ne pensi?`) chiama solo gli amici indicati, senza coordinamento.
-- `/giri 2` consente fino a due interventi per amico; SMART mantiene anche il limite di risposte totali.
-- `/amici off` torna alla chat con un solo modello; `/new` azzera la conversazione.
-- Se il modello di un amico e' offline o ha finito la quota, quell'amico salta il turno.
-- **Quota:** `FRIENDS_MAX_REQUESTS` limita i tentativi HTTP per messaggio (8 di default),
-  incluse pianificazione, richieste fallite e failover. E' un limite al numero di tentativi,
-  non un tetto monetario o di token. SMART usa normalmente una chiamata per selezionare
-  e una per rispondere; le discussioni richiedono ulteriori chiamate di selezione e risposta.
-  `@nome` evita le chiamate di selezione.
-- I semplici messaggi di chiusura, come `grazie` e `ok`, non provocano risposte o chiamate
-  AI in SMART. Le domande successive, come `ok, e poi?`, vengono invece elaborate.
-- Gli interventi ripetuti sono penalizzati, il limite per amico e' applicato dal codice e
-  le risposte uguali (ignorando maiuscole e spaziatura) non vengono ripubblicate.
-- Tutta la conversazione viene inviata a ogni provider coinvolto.
-- Gli amici danno priorita' all'ultima richiesta dell'utente; possono commentare gli altri
-  solo quando e' utile a rispondere. Ogni assistente conosce il proprio ID modello e provider;
-  `/amici` mostra gli stessi dati letti dalla configurazione.
-- Se una vecchia conversazione continua a influenzare il tema, `/new` cancella la cronologia
-  della chat mantenendo attiva la modalita' amici. Non e' necessario ricreare il gruppo.
+## Why tgllm?
 
-### Squadra e preferenze personali
-Luca e' l'operativo (passi pratici, Linux, Docker, codice), Giulia l'analista (calcoli,
-assunzioni e confronti), Marco l'ideatore (progetti e scrittura), Sofia il revisore
-(problemi concreti e soluzioni) e Dario cura sintesi e prossime azioni. I ruoli indicano
-come possono contribuire, non obbligano tutti a parlare.
-`USER_PREFERENCES` in `settings.env` personalizza lingua, tono e livello delle spiegazioni
-per tutta la squadra e per il coordinatore. La configurazione iniziale privilegia risposte
-in italiano, sincere, pratiche e spiegate per passi. Modifica quel campo per adattarle.
+- **Choose useful speakers.** SMART mode normally selects one assistant for a simple question. Explicit requests for comparison or review can receive additional contributions, within your limits.
+- **Keep control of API attempts.** A per-message budget includes planning, failed calls, and failover attempts. Direct `@mentions` skip planning calls.
+- **Connect several providers.** Single-model chat automatically tries the next configured model when a request fails. Friends keep their configured model identities.
+- **Make the team your own.** Change names, roles, personalities, models, and communication preferences in plain configuration files. Give each friend a separate Telegram bot and avatar if you want.
+- **Run a small service.** Python, Docker Compose, and SQLite; bounded history, timeouts, an explicit user allowlist, and automated tests.
 
-### Ispirazione e limiti del coordinamento
-La selezione degli interventi e' ispirata al ciclo Think/Coordinate/Speak di
-[Chorus](https://github.com/sidreds06/Chorus-Multi-Agent-Telegram-Group-Chat), che dichiara
-la [licenza MIT nel proprio README](https://github.com/sidreds06/Chorus-Multi-Agent-Telegram-Group-Chat#license).
-Questo coordinamento e' un'implementazione originale per tgllm, ispirata a quel progetto.
-Per contenere le quote, un solo modello
-valuta l'intera squadra invece di interrogare separatamente tutti gli amici prima di ogni risposta.
-Si usa il primo modello abilitato nella catena; se la selezione fallisce, un assistente
-disponibile risponde direttamente alla nuova domanda. Una selezione fallita dopo una risposta
-gia' ottenuta termina il turno. Non vengono aggiunte ricerca web, memoria vettoriale,
-consultazioni private o esecuzione di strumenti. La selezione dipende dal modello e non e'
-una verifica automatica della correttezza delle risposte.
+Provider free tiers can be used where available. Availability, quotas, pricing, and data policies are set by each provider; tgllm does not make API usage free or bypass rate limits.
 
-### Un bot Telegram per ogni amico (foto e nome diversi)
-Cosi' nel gruppo ogni amico appare con la sua foto. Servono 1 bot principale + 1 bot per amico.
-1. **Per ogni amico:** @BotFather -> `/newbot` (nome "Giulia", username unico, es. `giulia_tuonome_bot`),
-   copia il token in `keys.env` (`FRIEND_TOKEN_GIULIA=...`).
-2. **Foto:** `pip install pillow && python -m tools.make_avatars` crea avatar originali in `avatars/`.
-   Caricali con @BotFather -> `/setuserpic` -> scegli il bot. Puoi usare altre immagini a tua scelta
-   (i loghi dei provider sono marchi dei rispettivi proprietari: scaricali dai loro siti se vuoi usarli).
-3. **Bot principale:** @BotFather -> `/mybots` -> bot principale -> Bot Settings -> Group Privacy -> **Turn off**
-   (altrimenti in un gruppo non vede i tuoi messaggi). Se non funziona, rimuovilo dal gruppo e riaggiungilo.
-4. **Gruppo:** crea un gruppo Telegram e aggiungi il bot principale e tutti i bot degli amici.
-5. Ricrea il container (`docker compose up -d --force-recreate`), nel gruppo scrivi `/amici on` e poi parla. Gli amici rispondono col
-   loro nome e la loro foto. Solo i bot "amici" con token parlano col proprio account; gli altri passano dal bot principale.
-- Solo gli ID in `ALLOWED_USER_IDS` possono far parlare i bot, anche nel gruppo.
-- Gli amici non "ascoltano" il gruppo: li coordina il bot principale (per questo e' lui che deve vedere i messaggi).
+## Get started
 
-## Aggiornare i modelli
-Gli ID dei modelli gratuiti cambiano spesso. Elenca quelli disponibili e correggi `models.yaml`:
+You need Docker Engine with Docker Compose, a Telegram bot token, and at least one supported provider API key.
+
+### 1. Download the project
+
+```bash
+git clone --branch develop https://github.com/miccom86/tgllm.git
+cd tgllm
+cp keys.env.example keys.env
+chmod 600 keys.env
+```
+
+If you already have `keys.env`, keep it: do not overwrite it with the example when updating or switching branches.
+
+### 2. Add your credentials
+
+Create a Telegram bot with [@BotFather](https://t.me/BotFather) using `/newbot`. Put its token and your provider key in `keys.env`:
+
+```dotenv
+TELEGRAM_BOT_TOKEN=your_telegram_bot_token
+ALLOWED_USER_IDS=
+GROQ_API_KEY=your_groq_api_key
+```
+
+The values above are placeholders. Leave unused provider keys empty. Supported providers:
+
+| Provider | Get an API key | Environment variable |
+| --- | --- | --- |
+| Groq | [Groq Console](https://console.groq.com/keys) | `GROQ_API_KEY` |
+| NVIDIA NIM | [NVIDIA Build](https://build.nvidia.com/) | `NVIDIA_API_KEY` |
+| OpenRouter | [OpenRouter Keys](https://openrouter.ai/keys) | `OPENROUTER_API_KEY` |
+| Google Gemini | [Google AI Studio](https://aistudio.google.com/apikey) | `GEMINI_API_KEY` |
+
+`keys.env` holds all secrets and is ignored by Git. `settings.env` contains non-secret settings. Never paste real keys into issues, screenshots, or commits.
+
+### 3. Start the bot and authorize yourself
+
+The container runs as UID/GID `1000:1000` by default. Create its writable data directory:
+
+```bash
+mkdir -p data
+sudo chown 1000:1000 data
+docker compose up -d --build
+docker compose logs -f
+```
+
+Adjust `user:` in `docker-compose.yml` and the directory ownership if you use different IDs. Press `Ctrl+C` to stop following logs; the bot keeps running in the background.
+
+Open your bot in Telegram and send `/id`. Copy the number into `keys.env`:
+
+```dotenv
+ALLOWED_USER_IDS=your_numeric_telegram_user_id
+```
+
+Use comma-separated numeric IDs for multiple users. With an empty allowlist, AI requests and management commands are disabled; `/id` remains available for setup. Apply the change:
+
+```bash
+docker compose up -d --force-recreate
+```
+
+Send `/start`, then a message. For the assistant team, send `/friends on`.
+
+### Without Docker
+
+Use Python 3.12 or newer, create `keys.env` as above, and run:
+
+```bash
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install -r requirements.txt
+mkdir -p data
+python -m bot.main
+```
+
+## Meet the team
+
+The default roster lives in [friends.yaml](friends.yaml). Only friends whose providers have a configured API key are enabled.
+
+| Friend | Role | What they bring |
+| --- | --- | --- |
+| Luca 🦙 | Practical guide | Step-by-step help with Linux, Docker, code, and everyday tasks |
+| Giulia 🐉 | Analyst | Comparisons, calculations, assumptions, and fact-versus-hypothesis checks |
+| Marco 🎨 | Creative partner | Writing, project ideas, and feasible alternatives |
+| Sofia 🛡️ | Reviewer | Concrete errors, risks, and suggested fixes |
+| Dario ✨ | Summarizer | A focused summary and a useful next action |
+
+Roles guide contributions; they do not require everyone to speak. `/friends` shows each friend's actual model ID and provider from the active configuration. Default prompts and configuration are in English; AI answers follow the user's language.
+
+### Three ways to chat
+
+| Mode | How to use it | Behavior |
+| --- | --- | --- |
+| Single model | `/friends off`, then `/model auto` | One answer, with automatic failover across the configured chain |
+| SMART team | `/friends smart` or `/friends on` on a fresh chat | A shared planner selects a useful speaker; further contributions require permission from the plan |
+| Full team | `/friends all` | Each enabled friend attempts to reply in turn, within the request budget |
+
+`/friends on` enables the team with the chat's current mode; use `/friends smart` to explicitly return from full-team mode to SMART.
+
+Example interactions, for illustration:
+
+```text
+/friends smart
+How do I check whether Docker Compose is installed?
+→ The planner can select Luca for practical help.
+
+@Giulia check these calculations: 12 × 7 + 9
+→ Only Giulia is called; no planning request.
+
+Compare these two project ideas and review their weak points: ...
+→ SMART can authorize a second contribution if it adds something useful.
+
+Thanks!
+→ SMART stays silent and makes no AI calls for a simple closing acknowledgement.
+```
+
+SMART normally uses one planning call plus one answer call for a simple question. Model decisions can vary. `FRIENDS_MAX_REPLIES=2` limits visible SMART replies; `FRIENDS_MAX_REQUESTS=8` limits actual HTTP attempts across planning and answers in either team mode. This is a request-count limit, not a spending or token cap. Repeated speakers are penalized, per-friend rounds are enforced in code, and identical contributions are not posted twice in SMART mode.
+
+Use `@Luca`, `@Giulia`, or multiple names to select friends directly. `/rounds 2` permits up to two contributions per selected friend; SMART still respects its total reply limit. If old conversation context keeps pulling the team off topic, `/new` clears both histories while preserving the chat's settings.
+
+### Separate Telegram bots and avatars
+
+One main bot is enough. For distinct names and profile pictures in a Telegram group:
+
+1. Create a bot for each friend using [@BotFather](https://t.me/BotFather) → `/newbot`.
+2. Add its token to `keys.env`, for example `FRIEND_TOKEN_GIULIA=...`. Variable names must match `token_env` in `friends.yaml`.
+3. Set a profile picture through `/setuserpic`. Optional original avatars can be generated with `pip install pillow` and `python -m tools.make_avatars`.
+4. Disable Group Privacy for the **main bot** in BotFather → `/mybots` → Bot Settings → Group Privacy, so it can receive group messages. If necessary, remove it from the group and add it again.
+5. Add the main bot and friend bots to your group. Run `docker compose up -d --force-recreate`, then send `/friends on` in the group.
+
+The main bot coordinates all responses. Friends do not independently listen to the group. Friends without their own token reply through the main bot. Only allowlisted users can trigger AI requests, including in groups.
+
+## Commands
+
+| Command | Purpose |
+| --- | --- |
+| `/start` or `/help` | Show help |
+| `/id` | Show your numeric Telegram user ID |
+| `/models` | List enabled models |
+| `/model <name>` or `/model auto` | Select a preferred model or automatic routing |
+| `/friends [on\|off\|smart\|all]` | Show or configure the assistant team |
+| `/rounds <1-3>` | Set the maximum contributions per friend |
+| `/new` | Clear the chat's single-model and team histories |
+| `/status` | Show model cooldowns |
+
+Existing `/amici`, `/giri`, and `/amici tutti` commands remain supported as aliases.
+
+## Configuration
+
+| File | Contents |
+| --- | --- |
+| `keys.env` | Private Telegram tokens, provider API keys, and allowed user IDs; never committed |
+| [settings.env](settings.env) | Prompts, communication preferences, history, timeouts, and request budgets |
+| [models.yaml](models.yaml) | Model aliases, provider IDs, failover order, and provider-specific options |
+| [friends.yaml](friends.yaml) | Team names, roles, personas, model assignments, and optional bot token variables |
+
+Change `USER_PREFERENCES` to customize tone, language, and explanation depth. `SYSTEM_PROMPT` sets the base instruction. The defaults favor honest, practical help and explanations that follow the user's language.
+
+Main defaults:
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `HISTORY_MESSAGES` | `20` | Messages considered for model context |
+| `HISTORY_CHARS` | `24000` | Character budget including the system prompt; not a token count |
+| `STORED_MESSAGES` | `200` | Retained messages per chat and per mode; minimum `HISTORY_MESSAGES + 2` |
+| `MAX_TOKENS` | `2048` | Requested output token budget; some models spend it on reasoning |
+| `REQUEST_TIMEOUT` | `45` | Seconds per provider attempt |
+| `REPLY_TIMEOUT` | `90` | Seconds for the complete routing chain |
+| `FRIENDS_TIMEOUT` | `180` | Seconds for a whole team turn, including delivery |
+| `CONCURRENT_CHATS` | `8` | Concurrent updates; each chat remains ordered |
+| `FRIENDS_MODE` | `smart` | Initial team mode |
+| `FRIENDS_ROUNDS` | `1` | Maximum contributions per friend, up to 3 |
+| `FRIENDS_MAX_REPLIES` | `2` | Maximum visible SMART replies |
+| `FRIENDS_MAX_REQUESTS` | `8` | Maximum HTTP attempts per team message |
+
+Restart after configuration changes. After updating code or environment files:
+
+```bash
+git pull --ff-only origin develop
+docker compose up -d --build --force-recreate
+```
+
+Keep your existing `keys.env` when updating. Model and friend YAML files are mounted read-only, so changes need a restart/recreation but no image rebuild.
+
+### Model availability and failover
+
+Model catalogs change. List IDs exposed by providers with configured keys, optionally filtering by name:
+
 ```bash
 docker compose run --rm tgllm python -m tools.list_models qwen
 ```
-Se il provider risponde HTTP 404 o 410 il modello viene messo in pausa per 10 minuti (vedi `/status`).
-Gli errori di richiesta (400/413/422), che possono dipendere dal contesto o dai parametri,
-fanno passare al modello successivo senza sospendere quello precedente. Una chiave non
-autorizzata (401) sospende invece tutti i modelli di quel provider per un'ora.
 
-Ogni modello puo' definire `extra_body` con parametri specifici del provider. Questi vengono
-aggiunti al JSON della richiesta senza poter sovrascrivere `model`, `messages` o `max_tokens`.
-Nemotron Super usa `chat_template_kwargs.enable_thinking: false` per destinare il budget
-alla risposta visibile. Una risposta vuota con `finish_reason: length` segnala che il budget
-e' stato esaurito prima della risposta e non mette in pausa il modello. Le tracce di
-ragionamento separate non vengono mostrate all'utente.
+Update `models.yaml` and the matching aliases in `friends.yaml` as needed. `/models` shows enabled models; `/status` shows cooldowns.
 
-I cataloghi sono stati ricontrollati il 27 novembre 2026. I vecchi modelli Llama di Groq,
-Qwen3 235B e Nemotron Super v1 di NVIDIA, e Gemini 2.5 Flash sono stati sostituiti. Gli amici mantengono
-nome e personalita': Luca usa GPT-OSS 20B, Giulia Qwen 3.8 27B e Sofia Nemotron 3.5
-Super VL; Dario usa Gemini 3.5 Flash-Lite. Giulia ora usa la chiave Groq. Dopo un aggiornamento del codice esegui
-`docker compose up -d --build --force-recreate`; usa `/amici` per vedere il cast attivo.
+- HTTP `404` or `410`: pause the model for 10 minutes.
+- HTTP `401`: pause all models using that provider key for one hour.
+- HTTP `429`: respect `Retry-After`, including HTTP dates, capped at 24 hours.
+- HTTP `400`, `413`, or `422`: try the next model without marking the previous model unavailable.
+- Timeouts, network failures, and other errors have bounded cooldowns. Cooldowns are kept in memory and reset on restart.
 
-## Comandi
-`/models` · `/model <nome|auto>` · `/new` · `/status` · `/id` · `/amici [on|off|smart|tutti]` · `/giri <1-3>`
+In single-model mode, selecting a preferred model still allows failover. In team mode, each friend stays tied to its configured model and skips a failed attempt rather than impersonating another model. The planner uses the first enabled model in the chain; if planning fails before an answer, an available friend can answer directly. A planning failure after an answer ends the turn.
 
-## Sicurezza e privacy
-- Le richieste AI e i comandi di gestione sono riservati agli ID in `ALLOWED_USER_IDS`,
-  in chat privata e nei gruppi. `/id` e il messaggio iniziale di accesso sono pubblici.
-- Nei gruppi cronologia e preferenze sono condivise per chat: le risposte sono visibili
-  a tutti i membri. Solo i messaggi degli utenti autorizzati entrano nella cronologia.
-- Non ha strumenti: non esegue comandi sul server. Non aggiungerne senza un'allowlist rigida.
-- I provider gratuiti possono addestrarsi sui tuoi prompt: niente dati sensibili.
-- Token e chiavi stanno in `keys.env` (gia' nel `.gitignore`): non condividerlo e non committarlo.
-- SQLite conserva per ogni chat fino a `STORED_MESSAGES` messaggi per modalita' (200 di default),
-  eliminando i piu' vecchi a ogni nuova scrittura. Le chat gia' presenti vengono ridotte
-  quando ricevono nuovi messaggi; `/new` cancella entrambe le cronologie della chat.
-  Questo limite non e' una scadenza temporale e non cancella le copie presso i provider o nei backup.
+A model's `extra_body` can add provider options without replacing `model`, `messages`, or `max_tokens`. The default Nemotron entry disables thinking to reserve output for visible text. Reasoning-only output at the token limit does not put the model on cooldown. Separate reasoning fields and `<think>` blocks are not shown to users.
 
-## Robustezza e configurazione
-- Chat diverse possono avanzare contemporaneamente (`CONCURRENT_CHATS=8`); messaggi e
-  comandi della stessa chat vengono elaborati in ordine. Gli edit vengono ignorati.
-- `REQUEST_TIMEOUT=45` limita ogni chiamata; `REPLY_TIMEOUT=90` limita l'intera catena
-  di failover; `FRIENDS_TIMEOUT=180` limita il turno completo degli amici, inclusi gli invii.
-  Alla scadenza degli amici le risposte gia' ottenute restano nella cronologia.
-- Il contesto rispetta sia `HISTORY_MESSAGES=20` sia `HISTORY_CHARS=24000` (system incluso).
-  Vengono rimossi i messaggi piu' vecchi. Se il messaggio corrente non entra nel budget,
-  il bot chiede di accorciarlo senza inviarlo ai provider. Il limite e' in caratteri:
-  non garantisce di rispettare la finestra token di ogni modello.
-- I messaggi in modalita' singola vengono salvati insieme alla risposta, solo se la richiesta
-  riesce. In modalita' amici resta anche il messaggio dell'utente quando gli amici sono offline.
-- I 429 rispettano `Retry-After` (secondi o data HTTP, massimo 24 ore); le pause sono
-  mantenute in memoria e si azzerano al riavvio. Non vengono registrati i corpi degli errori API.
-- Al riavvio gli aggiornamenti Telegram pendenti non vengono scartati. Non c'e' una garanzia
-  di elaborazione esattamente una volta in caso di arresto improvviso durante una risposta.
-- Le impostazioni numeriche devono essere interi positivi. Riavvia il bot dopo aver cambiato
-  configurazione; per le modifiche al codice Docker richiede `docker compose up -d --build`.
+## Privacy and operational limits
 
-## Limiti noti
-- Quote gratuite: NVIDIA ~40 richieste/min; OpenRouter `:free` 20/min e 50/giorno (1.000 dopo 10 $ di crediti);
-  Groq per modello. La catena serve a distribuire il carico.
-- Niente streaming, immagini o ricerca web (vedi idee sotto).
-- Gli amici selezionati rispondono in sequenza per poter leggere gli interventi precedenti.
-- SQLite e le pause in memoria sono pensati per una singola istanza del bot.
+- This is a self-hosted bot using **cloud inference**. Conversation context is sent to every provider involved in a turn; consult their data policies before sending sensitive information.
+- In a Telegram group, history and preferences are shared per chat and replies are visible to all members. Only allowlisted users' messages enter history. `/id` and the initial access notice remain public.
+- Telegram tokens and provider keys belong in the ignored `keys.env`. Local database files and backups under `data/` are also ignored. See [SECURITY.md](SECURITY.md) for reporting guidance.
+- SQLite prunes the oldest messages on each write. Existing chats are pruned on their next write; `/new` clears both local histories. Retention is count-based, not time-based, and does not delete provider-side copies or backups.
+- Context trimming preserves the system prompt and current message. Oversized messages are rejected before contacting providers. A character limit cannot guarantee that every model's token window is respected.
+- Single-model exchanges are saved only after a successful answer. Team mode also retains the user's message when no friend can answer. Replies already generated before a team timeout remain in history.
+- Different chats can progress concurrently. Updates within a chat are serialized; edits are ignored. Pending Telegram updates are retained on startup, with no exactly-once guarantee after a crash mid-response.
+- The current service is designed for one bot instance. It has no shell execution, web search, streaming, voice, or image-input support. SMART coordination does not verify factual accuracy, and friends answer sequentially.
 
-## Test automatici
-I test non usano token reali e simulano le risposte HTTP dei provider:
+## Development and contributions
+
+The default development branch is `develop`. Run tests without real credentials or paid API calls:
+
 ```bash
 python -m pip install -r requirements.txt
 python -m unittest discover -s tests -v
 ```
-La workflow GitHub Actions esegue gli stessi test con Python 3.12 e 3.14.
 
-## Idee per i prossimi passi
-Streaming (modificare il messaggio man mano), supporto immagini con un modello vision, ricerca web,
-messaggi vocali (Whisper su Groq), comando `/system` per cambiare personalita'.
+[GitHub Actions](https://github.com/miccom86/tgllm/actions/workflows/tests.yml) runs the suite on Python 3.12 and 3.14. Tests cover routing errors, budgets, coordination, history, authorization, deadlines, and concurrency.
 
-## Git / GitHub
-`keys.env` e' nel `.gitignore` e **non** va mai committato. Nel repo c'e' `keys.env.example` (vuoto):
-dopo il clone su un nuovo server fai `cp keys.env.example keys.env` e compilalo.
+Bug reports, model catalog corrections, documentation improvements, and focused pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) and use the [issue tracker](https://github.com/miccom86/tgllm/issues). Possible future work includes streaming, voice messages, image input, and optional web search; these are ideas, not implemented features.
+
+## Share tgllm
+
+If tgllm helps you, a star, a reproducible issue report, or a link shared with people building Telegram bots helps others discover it. A ready-to-use introduction is available in [docs/ANNOUNCEMENT.md](docs/ANNOUNCEMENT.md).
+
+## Acknowledgements
+
+Speaker selection is inspired by the Think/Coordinate/Speak cycle in [Chorus](https://github.com/sidreds06/Chorus-Multi-Agent-Telegram-Group-Chat), whose README declares an [MIT license](https://github.com/sidreds06/Chorus-Multi-Agent-Telegram-Group-Chat#license). tgllm's coordinator is an original implementation: one shared planning call evaluates the team instead of making a separate planning call for every friend. It does not add private consultations, vector memory, web search, or tool execution.
+
+## License
+
+[MIT](LICENSE). Copyright (c) 2026 Francesco Mocci.

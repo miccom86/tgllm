@@ -9,7 +9,7 @@ class Store:
 
     def __init__(self, path: str, max_messages: int = 200):
         if max_messages < 1:
-            raise ValueError("max_messages deve essere maggiore di zero")
+            raise ValueError("max_messages must be greater than zero")
         self.max_messages = max_messages
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(path, check_same_thread=False)
