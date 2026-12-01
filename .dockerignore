@@ -1,0 +1,11 @@
+.git
+.agents
+.aws
+.codex
+.venv
+__pycache__
+**/__pycache__
+keys.env
+.env
+data
+tests

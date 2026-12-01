@@ -5,7 +5,7 @@ from pathlib import Path
 
 
 class Store:
-    """Storico chat, chat di gruppo (amici) e preferenze, per chat."""
+    """Store conversation history, friends-mode history, and preferences per chat."""
 
     def __init__(self, path: str, max_messages: int = 200):
         if max_messages < 1:
@@ -31,14 +31,14 @@ class Store:
             """
         )
 
-    # --- chat singola ---
+    # --- Single-model chat ---
     def add(self, chat_id: int, role: str, content: str) -> None:
         with self.db:
             self.db.execute("INSERT INTO messages(chat_id, role, content) VALUES (?,?,?)", (chat_id, role, content))
             self._prune("messages", chat_id)
 
     def _prune(self, table: str, chat_id: int) -> None:
-        # table e' una costante interna, mai un valore ricevuto da Telegram.
+        # The table name is an internal constant, never input from Telegram.
         self.db.execute(
             f"DELETE FROM {table} WHERE chat_id=? AND id NOT IN "
             f"(SELECT id FROM {table} WHERE chat_id=? ORDER BY id DESC LIMIT ?)",
@@ -85,7 +85,7 @@ class Store:
         )
         self.db.commit()
 
-    # --- chat di gruppo (amici) ---
+    # --- Friends-mode chat ---
     def g_add(self, chat_id: int, speaker: str, content: str) -> None:
         with self.db:
             self.db.execute("INSERT INTO gmessages(chat_id, speaker, content) VALUES (?,?,?)", (chat_id, speaker, content))
@@ -97,7 +97,7 @@ class Store:
         ).fetchall()
         return list(reversed(rows))
 
-    # --- preferenze generiche ---
+    # --- General preferences ---
     def get_pref(self, chat_id: int, key: str) -> str | None:
         row = self.db.execute("SELECT value FROM kv WHERE chat_id=? AND key=?", (chat_id, key)).fetchone()
         return row[0] if row else None

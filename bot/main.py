@@ -23,8 +23,8 @@ HELP = (
     "/model <nome|auto>  scegli il modello\n"
     "/new  azzera la conversazione\n"
     "/status  stato dei modelli\n"
-    "/amici [on|off]  chat di gruppo con tutti i modelli come amici\n"
-    "/giri <1-3>  giri di risposte degli amici\n"
+    "/amici [on|off|smart|tutti]  squadra di assistenti\n"
+    "/giri <1-3>  massimo interventi per amico\n"
     "/id  mostra il tuo ID Telegram"
 )
 
@@ -109,7 +109,7 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     try:
         await ctx.bot.send_chat_action(chat, ChatAction.TYPING)
     except TelegramError:
-        pass  # L'indicatore di scrittura e' facoltativo.
+        pass  # The typing indicator is optional.
     messages = ([{"role": "system", "content": s.system}]
                 + st.history(chat, max(0, s.history - 1))
                 + [{"role": "user", "content": update.message.text}])
@@ -131,7 +131,7 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 
 
 async def on_error(update: object, ctx: ContextTypes.DEFAULT_TYPE) -> None:
-    # Il testo delle eccezioni HTTP puo' contenere URL con token o prompt.
+    # HTTP exception messages may contain URLs with tokens or prompt text.
     log.error("Errore durante un aggiornamento: %s", type(ctx.error).__name__)
     if isinstance(update, Update) and update.effective_message:
         try:
@@ -152,7 +152,7 @@ def build_application(s: Settings) -> Application:
             b = None
             try:
                 b = Bot(f.token)
-                await b.initialize()  # verifica il token
+                await b.initialize()  # Verify the token.
                 fb[f.name] = b
             except Exception as e:  # noqa: BLE001
                 log.warning("Token di %s non valido (%s): parlera' tramite il bot principale", f.name, type(e).__name__)
@@ -189,7 +189,7 @@ def build_application(s: Settings) -> Application:
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
-    # httpx a INFO scrive gli URL, che contengono il token del bot.
+    # HTTPX logs request URLs at INFO level, which exposes the bot token.
     logging.getLogger("httpx").setLevel(logging.WARNING)
     try:
         s = load()

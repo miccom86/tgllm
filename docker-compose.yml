@@ -2,7 +2,7 @@ services:
   tgllm:
     build: .
     restart: unless-stopped
-    user: "1000:1000"          # cambia se il tuo utente non e' 1000 (vedi `id -u`)
+    user: "1000:1000"          # Adjust this if your host user is not 1000 (check `id -u`).
     env_file:
       - keys.env
       - settings.env
@@ -10,5 +10,5 @@ services:
       DB_PATH: /data/chat.db
     volumes:
       - ./data:/data
-      - ./models.yaml:/app/models.yaml:ro   # modifichi i modelli senza rebuild
-      - ./friends.yaml:/app/friends.yaml:ro # e gli amici
+      - ./models.yaml:/app/models.yaml:ro   # Update models without rebuilding the image.
+      - ./friends.yaml:/app/friends.yaml:ro # Update friends without rebuilding the image.

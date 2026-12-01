@@ -1,5 +1,5 @@
-"""Elenca gli ID modello disponibili per ogni provider con chiave nel .env.
-Uso: python -m tools.list_models [filtro]   es.  python -m tools.list_models qwen
+"""List available model IDs for every provider with a configured API key.
+Usage: python -m tools.list_models [filter], e.g. python -m tools.list_models qwen
 """
 import os
 import sys

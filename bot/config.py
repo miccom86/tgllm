@@ -7,7 +7,7 @@ from pathlib import Path
 import yaml
 from dotenv import load_dotenv
 
-# Tutti compatibili con l'API OpenAI /chat/completions
+# All providers support the OpenAI-compatible /chat/completions API.
 PROVIDERS = {
     "nvidia": ("https://integrate.api.nvidia.com/v1", "NVIDIA_API_KEY"),
     "groq": ("https://api.groq.com/openai/v1", "GROQ_API_KEY"),
@@ -22,6 +22,7 @@ class Model:
     provider: str
     id: str
     desc: str = ""
+    extra_body: dict = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -31,6 +32,7 @@ class Friend:
     model: str
     persona: str
     token: str = ""
+    role: str = ""
 
 
 @dataclass
@@ -53,6 +55,10 @@ class Settings:
     reply_timeout: int = 90
     friends_timeout: int = 180
     concurrent_chats: int = 8
+    friends_mode: str = "smart"
+    friends_max_replies: int = 2
+    friends_max_requests: int = 8
+    user_preferences: str = ""
 
 
 def _positive_int(name: str, default: int) -> int:
@@ -76,7 +82,7 @@ def _read_yaml(path: Path) -> dict:
 
 
 def load() -> Settings:
-    for f in ("keys.env", "settings.env", ".env"):  # .env facoltativo (compatibilita')
+    for f in ("keys.env", "settings.env", ".env"):  # Optional legacy .env support.
         load_dotenv(f)
     cfg = _read_yaml(Path(os.getenv("MODELS_FILE", "models.yaml")))
     if not isinstance(cfg.get("models"), dict) or not cfg["models"]:
@@ -86,6 +92,10 @@ def load() -> Settings:
                 or not isinstance(model.get("provider"), str) or model["provider"] not in PROVIDERS
                 or not isinstance(model.get("id"), str) or not model["id"].strip()):
             raise ValueError("models.yaml: ogni modello richiede alias, provider noto e id non vuoto")
+        extra = model.get("extra_body", {})
+        if (not isinstance(extra, dict) or any(not isinstance(k, str) for k in extra)
+                or {"model", "messages", "max_tokens"}.intersection(extra)):
+            raise ValueError("models.yaml: extra_body deve essere una mappa senza model, messages o max_tokens")
     configured_chain = cfg.get("chain", list(cfg["models"]))
     if (not isinstance(configured_chain, list)
             or any(not isinstance(a, str) or a not in cfg["models"] for a in configured_chain)):
@@ -95,7 +105,7 @@ def load() -> Settings:
     keys = {p: k for p, k in keys.items() if k}
 
     models = {
-        alias: Model(alias, m["provider"], m["id"], m.get("desc", ""))
+        alias: Model(alias, m["provider"], m["id"], m.get("desc", ""), m.get("extra_body", {}))
         for alias, m in cfg["models"].items()
         if m["provider"] in keys
     }
@@ -114,14 +124,14 @@ def load() -> Settings:
             if (not isinstance(f, dict) or not isinstance(f.get("name"), str)
                     or not f["name"].strip() or not isinstance(f.get("model"), str)
                     or f["model"] not in cfg["models"]
-                    or not all(isinstance(f.get(k, ""), str) for k in ("emoji", "persona", "token_env"))):
+                    or not all(isinstance(f.get(k, ""), str) for k in ("emoji", "persona", "token_env", "role"))):
                 raise ValueError("friends.yaml: ogni amico richiede nome, modello esistente e campi testuali")
             if f["name"].casefold() in names:
                 raise ValueError("friends.yaml: i nomi degli amici devono essere univoci")
             names.add(f["name"].casefold())
-            if f["model"] in models:  # solo se il provider ha la chiave
+            if f["model"] in models:  # Only include friends whose provider has an API key.
                 tok = os.getenv(f.get("token_env", ""), "").strip() if f.get("token_env") else ""
-                friends.append(Friend(f["name"], f.get("emoji", "💬"), f["model"], f.get("persona", ""), tok))
+                friends.append(Friend(f["name"], f.get("emoji", "💬"), f["model"], f.get("persona", ""), tok, f.get("role", "")))
 
     token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
     if not token:
@@ -133,6 +143,10 @@ def load() -> Settings:
             raise ValueError
     except ValueError:
         raise ValueError("ALLOWED_USER_IDS deve contenere ID positivi separati da virgole") from None
+
+    friends_mode = os.getenv("FRIENDS_MODE", "smart").strip().lower()
+    if friends_mode not in ("smart", "all"):
+        raise ValueError("FRIENDS_MODE deve essere smart oppure all")
 
     return Settings(
         token=token,
@@ -153,4 +167,8 @@ def load() -> Settings:
         reply_timeout=_positive_int("REPLY_TIMEOUT", 90),
         friends_timeout=_positive_int("FRIENDS_TIMEOUT", 180),
         concurrent_chats=_positive_int("CONCURRENT_CHATS", 8),
+        friends_mode=friends_mode,
+        friends_max_replies=_positive_int("FRIENDS_MAX_REPLIES", 2),
+        friends_max_requests=_positive_int("FRIENDS_MAX_REQUESTS", 8),
+        user_preferences=os.getenv("USER_PREFERENCES", "").strip(),
     )

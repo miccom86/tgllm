@@ -1,6 +1,6 @@
-"""Genera avatar originali (cerchio colorato + iniziale) per gli amici in avatars/<Nome>.png.
-Poi caricali su Telegram: @BotFather -> /setuserpic -> scegli il bot -> invia l'immagine.
-Uso: pip install pillow && python -m tools.make_avatars
+"""Generate original avatars (a colored circle and initial) in avatars/<Name>.png.
+Upload them through Telegram: @BotFather -> /setuserpic -> select the bot -> send the image.
+Usage: pip install pillow && python -m tools.make_avatars
 """
 from pathlib import Path
 
@@ -33,7 +33,7 @@ def main() -> None:
     for f in cfg["friends"]:
         img = Image.new("RGB", (SIZE, SIZE), f.get("color", "#555555"))
         d = ImageDraw.Draw(img)
-        # anello bianco attorno alla lettera
+        # Draw a white ring around the initial.
         pad = 56
         d.ellipse([pad, pad, SIZE - pad, SIZE - pad], outline="white", width=14)
         d.text((SIZE / 2, SIZE / 2), f["name"][0].upper(), font=font(280), fill="white", anchor="mm")

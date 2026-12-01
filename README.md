@@ -17,7 +17,7 @@ con **failover automatico**: se un modello da' 429 o errore, passa al successivo
    nano keys.env
    ```
 4. **Scopri il tuo ID Telegram:** avvia il bot (passo 5), scrivigli `/id`, copia il numero in
-   `ALLOWED_USER_IDS` dentro `keys.env`, poi `docker compose restart`.
+   `ALLOWED_USER_IDS` dentro `keys.env`, poi `docker compose up -d --force-recreate`.
 5. Avvia:
    ```bash
    mkdir -p data && sudo chown 1000:1000 data
@@ -28,15 +28,54 @@ con **failover automatico**: se un modello da' 429 o errore, passa al successivo
 Senza Docker: `python -m venv .venv && . .venv/bin/activate && pip install -r requirements.txt && python -m bot.main`
 
 ## Modalita' amici (chat di gruppo)
-Con `/amici on` ogni modello diventa un personaggio (nome, emoji, carattere in `friends.yaml`) e
-**tutti rispondono nella stessa chat**, leggendo cio' che dicono gli altri e commentandolo.
-- `@nome` (es. `@Giulia che ne pensi?`) chiama solo quell'amico.
-- `/giri 2` fa rispondere gli amici anche tra loro (max 3 giri).
+Con `/amici on` attivi la squadra personale, con nomi, ruoli e caratteri in `friends.yaml`.
+La modalita' predefinita e' **SMART**: una chiamata di coordinamento sceglie chi puo' aiutare,
+poi quell'assistente risponde. Le domande semplici ricevono un solo intervento. Per richieste
+esplicite di confronto, pareri o revisione il coordinatore puo' autorizzare altri contributi
+e rivaluta se manca qualcosa dopo ogni risposta, entro i limiti impostati.
+- `/amici smart` seleziona gli interventi utili, fino a `FRIENDS_MAX_REPLIES` risposte (2 di default).
+- `/amici tutti` fa intervenire tutti a turno, entro il budget di richieste.
+- `@nome` (es. `@Giulia che ne pensi?`) chiama solo gli amici indicati, senza coordinamento.
+- `/giri 2` consente fino a due interventi per amico; SMART mantiene anche il limite di risposte totali.
 - `/amici off` torna alla chat con un solo modello; `/new` azzera la conversazione.
 - Se il modello di un amico e' offline o ha finito la quota, quell'amico salta il turno.
-- **Quota:** ogni messaggio costa fino a (amici x giri) richieste API. Con OpenRouter `:free` (50/giorno)
-  si finisce in fretta: tieni pochi amici o usa `@nome`.
+- **Quota:** `FRIENDS_MAX_REQUESTS` limita i tentativi HTTP per messaggio (8 di default),
+  incluse pianificazione, richieste fallite e failover. E' un limite al numero di tentativi,
+  non un tetto monetario o di token. SMART usa normalmente una chiamata per selezionare
+  e una per rispondere; le discussioni richiedono ulteriori chiamate di selezione e risposta.
+  `@nome` evita le chiamate di selezione.
+- I semplici messaggi di chiusura, come `grazie` e `ok`, non provocano risposte o chiamate
+  AI in SMART. Le domande successive, come `ok, e poi?`, vengono invece elaborate.
+- Gli interventi ripetuti sono penalizzati, il limite per amico e' applicato dal codice e
+  le risposte uguali (ignorando maiuscole e spaziatura) non vengono ripubblicate.
 - Tutta la conversazione viene inviata a ogni provider coinvolto.
+- Gli amici danno priorita' all'ultima richiesta dell'utente; possono commentare gli altri
+  solo quando e' utile a rispondere. Ogni assistente conosce il proprio ID modello e provider;
+  `/amici` mostra gli stessi dati letti dalla configurazione.
+- Se una vecchia conversazione continua a influenzare il tema, `/new` cancella la cronologia
+  della chat mantenendo attiva la modalita' amici. Non e' necessario ricreare il gruppo.
+
+### Squadra e preferenze personali
+Luca e' l'operativo (passi pratici, Linux, Docker, codice), Giulia l'analista (calcoli,
+assunzioni e confronti), Marco l'ideatore (progetti e scrittura), Sofia il revisore
+(problemi concreti e soluzioni) e Dario cura sintesi e prossime azioni. I ruoli indicano
+come possono contribuire, non obbligano tutti a parlare.
+`USER_PREFERENCES` in `settings.env` personalizza lingua, tono e livello delle spiegazioni
+per tutta la squadra e per il coordinatore. La configurazione iniziale privilegia risposte
+in italiano, sincere, pratiche e spiegate per passi. Modifica quel campo per adattarle.
+
+### Ispirazione e limiti del coordinamento
+La selezione degli interventi e' ispirata al ciclo Think/Coordinate/Speak di
+[Chorus](https://github.com/sidreds06/Chorus-Multi-Agent-Telegram-Group-Chat), che dichiara
+la [licenza MIT nel proprio README](https://github.com/sidreds06/Chorus-Multi-Agent-Telegram-Group-Chat#license).
+Questo coordinamento e' un'implementazione originale per tgllm, ispirata a quel progetto.
+Per contenere le quote, un solo modello
+valuta l'intera squadra invece di interrogare separatamente tutti gli amici prima di ogni risposta.
+Si usa il primo modello abilitato nella catena; se la selezione fallisce, un assistente
+disponibile risponde direttamente alla nuova domanda. Una selezione fallita dopo una risposta
+gia' ottenuta termina il turno. Non vengono aggiunte ricerca web, memoria vettoriale,
+consultazioni private o esecuzione di strumenti. La selezione dipende dal modello e non e'
+una verifica automatica della correttezza delle risposte.
 
 ### Un bot Telegram per ogni amico (foto e nome diversi)
 Cosi' nel gruppo ogni amico appare con la sua foto. Servono 1 bot principale + 1 bot per amico.
@@ -48,7 +87,7 @@ Cosi' nel gruppo ogni amico appare con la sua foto. Servono 1 bot principale + 1
 3. **Bot principale:** @BotFather -> `/mybots` -> bot principale -> Bot Settings -> Group Privacy -> **Turn off**
    (altrimenti in un gruppo non vede i tuoi messaggi). Se non funziona, rimuovilo dal gruppo e riaggiungilo.
 4. **Gruppo:** crea un gruppo Telegram e aggiungi il bot principale e tutti i bot degli amici.
-5. Riavvia (`docker compose restart`), nel gruppo scrivi `/amici on` e poi parla. Gli amici rispondono col
+5. Ricrea il container (`docker compose up -d --force-recreate`), nel gruppo scrivi `/amici on` e poi parla. Gli amici rispondono col
    loro nome e la loro foto. Solo i bot "amici" con token parlano col proprio account; gli altri passano dal bot principale.
 - Solo gli ID in `ALLOWED_USER_IDS` possono far parlare i bot, anche nel gruppo.
 - Gli amici non "ascoltano" il gruppo: li coordina il bot principale (per questo e' lui che deve vedere i messaggi).
@@ -58,13 +97,26 @@ Gli ID dei modelli gratuiti cambiano spesso. Elenca quelli disponibili e corregg
 ```bash
 docker compose run --rm tgllm python -m tools.list_models qwen
 ```
-Se il provider risponde HTTP 404 il modello viene messo in pausa per 10 minuti (vedi `/status`).
+Se il provider risponde HTTP 404 o 410 il modello viene messo in pausa per 10 minuti (vedi `/status`).
 Gli errori di richiesta (400/413/422), che possono dipendere dal contesto o dai parametri,
 fanno passare al modello successivo senza sospendere quello precedente. Una chiave non
 autorizzata (401) sospende invece tutti i modelli di quel provider per un'ora.
 
+Ogni modello puo' definire `extra_body` con parametri specifici del provider. Questi vengono
+aggiunti al JSON della richiesta senza poter sovrascrivere `model`, `messages` o `max_tokens`.
+Nemotron Super usa `chat_template_kwargs.enable_thinking: false` per destinare il budget
+alla risposta visibile. Una risposta vuota con `finish_reason: length` segnala che il budget
+e' stato esaurito prima della risposta e non mette in pausa il modello. Le tracce di
+ragionamento separate non vengono mostrate all'utente.
+
+I cataloghi sono stati ricontrollati il 27 novembre 2026. I vecchi modelli Llama di Groq,
+Qwen3 235B e Nemotron Super v1 di NVIDIA, e Gemini 2.5 Flash sono stati sostituiti. Gli amici mantengono
+nome e personalita': Luca usa GPT-OSS 20B, Giulia Qwen 3.8 27B e Sofia Nemotron 3.5
+Super VL; Dario usa Gemini 3.5 Flash-Lite. Giulia ora usa la chiave Groq. Dopo un aggiornamento del codice esegui
+`docker compose up -d --build --force-recreate`; usa `/amici` per vedere il cast attivo.
+
 ## Comandi
-`/models` · `/model <nome|auto>` · `/new` · `/status` · `/id`
+`/models` · `/model <nome|auto>` · `/new` · `/status` · `/id` · `/amici [on|off|smart|tutti]` · `/giri <1-3>`
 
 ## Sicurezza e privacy
 - Le richieste AI e i comandi di gestione sono riservati agli ID in `ALLOWED_USER_IDS`,
@@ -102,7 +154,7 @@ autorizzata (401) sospende invece tutti i modelli di quel provider per un'ora.
 - Quote gratuite: NVIDIA ~40 richieste/min; OpenRouter `:free` 20/min e 50/giorno (1.000 dopo 10 $ di crediti);
   Groq per modello. La catena serve a distribuire il carico.
 - Niente streaming, immagini o ricerca web (vedi idee sotto).
-- Gli amici rispondono in sequenza per poter leggere gli interventi precedenti.
+- Gli amici selezionati rispondono in sequenza per poter leggere gli interventi precedenti.
 - SQLite e le pause in memoria sono pensati per una singola istanza del bot.
 
 ## Test automatici

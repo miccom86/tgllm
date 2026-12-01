@@ -14,13 +14,36 @@ from .config import PROVIDERS, Settings
 from .context import bounded_messages
 
 log = logging.getLogger("router")
-THINK = re.compile(r"<think>.*?</think>", re.S)
+THINK = re.compile(r"<think>.*?(?:</think>|$)", re.S)
 
 
 class AllFailed(Exception):
     def __init__(self, errors: list[str]):
         self.errors = errors or ["Nessun modello disponibile"]
         super().__init__("; ".join(self.errors))
+
+
+class BudgetExceeded(Exception):
+    pass
+
+
+class RequestBudget:
+    """Count actual HTTP attempts, including failed calls and failover attempts."""
+
+    def __init__(self, limit: int):
+        if limit < 1:
+            raise ValueError("Request budget must be positive")
+        self.limit = limit
+        self.used = 0
+
+    @property
+    def remaining(self) -> int:
+        return self.limit - self.used
+
+    def take(self) -> None:
+        if self.remaining <= 0:
+            raise BudgetExceeded
+        self.used += 1
 
 
 def _retry_after(headers: httpx.Headers, default: int = 60) -> int:
@@ -40,7 +63,7 @@ def _retry_after(headers: httpx.Headers, default: int = 60) -> int:
 
 
 class Router:
-    """Failover con scadenza complessiva e pause distinte per modello e provider."""
+    """Route requests with an overall deadline and separate model and provider cooldowns."""
 
     def __init__(self, settings: Settings, client: httpx.AsyncClient):
         self.s = settings
@@ -57,16 +80,20 @@ class Router:
         self.cool[alias] = time.monotonic() + secs
 
     async def complete(
-        self, messages: list[dict], preferred: str | None = None, strict: bool = False
+        self, messages: list[dict], preferred: str | None = None, strict: bool = False,
+        *, budget: RequestBudget | None = None, max_tokens: int | None = None,
     ) -> tuple[str, str]:
         messages = bounded_messages(messages, self.s.history_chars)
         try:
             async with asyncio.timeout(self.s.reply_timeout):
-                return await self._complete(messages, preferred, strict)
+                return await self._complete(messages, preferred, strict, budget, max_tokens)
         except TimeoutError:
             raise AllFailed(["Tempo massimo di risposta raggiunto, riprova tra poco"]) from None
 
-    async def _complete(self, messages: list[dict], preferred: str | None, strict: bool) -> tuple[str, str]:
+    async def _complete(
+        self, messages: list[dict], preferred: str | None, strict: bool,
+        budget: RequestBudget | None, max_tokens: int | None,
+    ) -> tuple[str, str]:
         if strict:
             order = [preferred] if preferred in self.s.models else []
         else:
@@ -82,12 +109,15 @@ class Router:
                 continue
             m = self.s.models[alias]
             base = PROVIDERS[m.provider][0]
+            if budget is not None:
+                budget.take()
             try:
                 async with asyncio.timeout(self.s.request_timeout):
                     r = await self.client.post(
                         f"{base}/chat/completions",
                         headers={"Authorization": f"Bearer {self.s.keys[m.provider]}"},
-                        json={"model": m.id, "messages": messages, "max_tokens": self.s.max_tokens},
+                        json={**m.extra_body, "model": m.id, "messages": messages,
+                              "max_tokens": min(self.s.max_tokens, max_tokens) if max_tokens is not None else self.s.max_tokens},
                         timeout=httpx.Timeout(self.s.request_timeout, connect=min(10, self.s.request_timeout)),
                     )
             except (httpx.HTTPError, TimeoutError) as e:
@@ -96,30 +126,36 @@ class Router:
                 continue
 
             if r.status_code == 200:
+                finish = None
                 try:
-                    text = THINK.sub("", r.json()["choices"][0]["message"]["content"] or "").strip()
-                except (KeyError, IndexError, TypeError, ValueError):
+                    choice = r.json()["choices"][0]
+                    finish = choice.get("finish_reason")
+                    text = THINK.sub("", choice["message"]["content"] or "").strip()
+                except (AttributeError, KeyError, IndexError, TypeError, ValueError):
                     text = ""
                 if text:
                     return text, alias
+                if finish == "length":
+                    errors.append(f"{alias}: limite token raggiunto prima della risposta")
+                    continue
                 self._pause(alias, 120)
                 errors.append(f"{alias}: risposta vuota o non valida")
                 continue
 
             code = r.status_code
             if code == 401:
-                # Non riprovare la stessa chiave per ogni modello del provider.
+                # Do not retry the same invalid key for every model from this provider.
                 self.provider_cool[m.provider] = time.monotonic() + 3600
             elif code == 403:
                 self._pause(alias, 3600)
-            elif code == 404:
+            elif code in (404, 410):
                 self._pause(alias, 600)
             elif code == 429:
                 self._pause(alias, _retry_after(r.headers))
             elif code not in (400, 413, 422):
                 self._pause(alias, 30)
-            # Gli errori del prompt non indicano un modello indisponibile.
-            # Non registrare il corpo: alcuni provider vi ripetono il prompt.
+            # Prompt errors do not mean that the model is unavailable.
+            # Do not log response bodies: some providers echo the prompt in errors.
             log.warning("%s -> HTTP %s", alias, code)
             errors.append(f"{alias}: HTTP {code}")
 

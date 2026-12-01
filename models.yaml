@@ -1,44 +1,44 @@
-# Catalogo modelli. Gli ID cambiano spesso: aggiornali con
+# Model catalog. IDs change frequently; check them with:
 #   python -m tools.list_models
-# Vengono usati solo i modelli il cui provider ha la chiave nel .env.
+# Only models whose provider has an API key in keys.env are enabled.
+# Catalogs checked on 2026-11-27; aliases are also referenced in friends.yaml.
 #
-# chain = ordine di failover: se un modello da' errore/429, si passa al successivo.
+# chain = failover order: try the next model after an error or HTTP 429.
 chain:
-  - llama70
+  - gpt-oss-20b
   - nemotron-super
-  - qwen3-235b
+  - qwen3.8-27b
   - gpt-oss-120b
   - gemma-free
   - gemini-flash
-  - deepseek-r1
-  - llama8
+  - nemotron-bolt
 
 models:
-  llama70:
+  gpt-oss-20b:
     provider: groq
-    id: llama-3.3-70b-versatile
-    desc: Llama 3.3 70B, veloce
+    id: openai/gpt-oss-20b
+    desc: GPT-OSS 20B
   gpt-oss-120b:
     provider: groq
     id: openai/gpt-oss-120b
     desc: GPT-OSS 120B
-  llama8:
+  qwen3.8-27b:
     provider: groq
-    id: llama-3.1-8b-instant
-    desc: Llama 8B, ultima riserva (molte richieste/giorno)
+    id: qwen/qwen3.8-27b
+    desc: Qwen 3.8 27B
 
   nemotron-super:
     provider: nvidia
-    id: nvidia/llama-3.3-nemotron-super-49b-v1
-    desc: Nemotron Super 49B
-  qwen3-235b:
+    id: nvidia/nemotron-3.5-super-vl-120b-a12b
+    desc: Nemotron 3.5 Super VL 120B A12B
+    # Short chat replies: reserve the budget for visible output instead of reasoning.
+    extra_body:
+      chat_template_kwargs:
+        enable_thinking: false
+  nemotron-bolt:
     provider: nvidia
-    id: qwen/qwen3-235b-a22b
-    desc: Qwen3 235B
-  deepseek-r1:
-    provider: nvidia
-    id: deepseek-ai/deepseek-r1
-    desc: DeepSeek R1 (ragiona, lento)
+    id: nvidia/nemotron-3.5-bolt-e4b
+    desc: Nemotron 3.5 Bolt E4B, riserva
 
   gemma-free:
     provider: openrouter
@@ -47,5 +47,5 @@ models:
 
   gemini-flash:
     provider: gemini
-    id: gemini-2.5-flash
-    desc: Gemini Flash (verifica l'ID attuale)
+    id: gemini-3.5-flash-lite
+    desc: Gemini 3.5 Flash-Lite
